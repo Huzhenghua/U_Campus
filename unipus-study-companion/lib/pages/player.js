@@ -95,6 +95,31 @@
     return { from: elInfo(from.el), to: elInfo(to.el) };
   }
 
+  // react-sortable-hoc 的列表把排序状态放在 React 的 options 数组里，可信鼠标拖拽不会生效；
+  // 有效入口是组件 props 上的 onSortEnd({oldIndex,newIndex})。沿 React fiber 链找到它。
+  function sequenceSortMove(oldIndex, newIndex) {
+    const wrapper = document.querySelector('#sortableListWrapper');
+    if (!wrapper) return { ok: false, error: 'sequence wrapper not found' };
+    const items = [...wrapper.querySelectorAll('.sequence-reply-view-item-text')];
+    const el = items[Number(oldIndex)] || items[0];
+    if (!el) return { ok: false, error: 'sequence option not found' };
+    let fiber = null;
+    for (const k of Object.keys(el)) {
+      if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) { fiber = el[k]; break; }
+    }
+    for (let i = 0; i < 60 && fiber; i++) {
+      const props = fiber.memoizedProps;
+      if (props && typeof props.onSortEnd === 'function') {
+        try {
+          props.onSortEnd({ oldIndex: Number(oldIndex), newIndex: Number(newIndex), collection: 0, isKeySorting: false });
+          return { ok: true, hack: 'fiber' };
+        } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+      }
+      fiber = fiber.return;
+    }
+    return { ok: false, error: 'onSortEnd not found' };
+  }
+
   function getEditables() {
     const sel = 'textarea.question-inputbox-input, input.question-inputbox-input, .fe-scoop input, .comp-abs-input input, .question-inputbox input, .question-common-abs-reply textarea, .question-common-abs-reply input[type=text], .question-common-abs-reply input:not([type])';
     const nodes = [...document.querySelectorAll(sel)].filter((el) => isVis(el) && noSidebar(el) && !el.disabled && !el.readOnly);
@@ -492,6 +517,6 @@
     return { ok: true };
   }
 
-  globalThis.__DSH_UNIPUS__ = { version: 12, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
+  globalThis.__DSH_UNIPUS__ = { version: 13, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
   return true;
 })()

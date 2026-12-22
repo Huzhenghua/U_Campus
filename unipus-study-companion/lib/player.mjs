@@ -901,8 +901,20 @@ async function applySequenceAnswers(cdp, sequence, map) {
   for (let targetIndex = 0; targetIndex < desired.length; targetIndex++) {
     const want = desired[targetIndex];
     if (order[targetIndex] === want) continue;
-    const targetKey = order[targetIndex];
-    for (let attempt = 0; attempt < 2 && order[targetIndex] !== want; attempt++) {
+    for (let attempt = 0; attempt < 3 && order[targetIndex] !== want; attempt++) {
+      // react-sortable-hoc 列表对可信鼠标拖拽不敏感：优先调用 React fiber 上的 onSortEnd。
+      const fromIndex = order.indexOf(want);
+      if (fromIndex >= 0) {
+        const fiberMove = await callPlayer(cdp, 'sequenceSortMove', [fromIndex, targetIndex]).catch(() => null);
+        if (fiberMove?.ok) {
+          await sleep(480);
+          const afterFiber = await callPlayer(cdp, 'sequenceState').catch(() => null);
+          if (afterFiber && Array.isArray(afterFiber.order)) order = afterFiber.order.slice();
+          moved += 1;
+          if (order[targetIndex] === want) continue;
+        }
+      }
+      const targetKey = order[targetIndex];
       const rects = await callPlayer(cdp, 'sequenceDragTargets', [want, targetKey]).catch(() => null);
       if (!rects || rects.error || !rects.from || !rects.to) {
         results.push({ id: 'sequence', ok: false, error: rects?.error || 'drag target missing', want, targetKey });

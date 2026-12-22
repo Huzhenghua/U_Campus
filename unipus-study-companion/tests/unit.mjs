@@ -228,7 +228,7 @@ test('unit labels are attached to required tasks even when unit names omit the U
 test('four exercise types expose targeted prompts, word banks, directions and textarea limits', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['getWordBank', 'question-material-banked-cloze-reply .option-wrapper .option', 'question-inputbox-header', 'data-count', '[blank#', 'wordBank', 'directions', 'version: 12']) {
+  for (const token of ['getWordBank', 'question-material-banked-cloze-reply .option-wrapper .option', 'question-inputbox-header', 'data-count', '[blank#', 'wordBank', 'directions', 'version: 13']) {
     assert.ok(pageLib.includes(token), 'page library must support the four exercise types: ' + token);
   }
   const snap = {
@@ -294,7 +294,7 @@ test('inline dropdown exercises are exposed as quiz choices and keep option meta
   assert.equal('wrapperIndex' in pub.choices[0], false, 'internal wrapper index must not leak to the panel');
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['.scoop-select-wrapper', 'scoop-select-dropdown', 'getDropdownGroups', 'dropdownTriggerTarget', 'dropdownOptionTarget', 'dropdownState', 'version: 12']) {
+  for (const token of ['.scoop-select-wrapper', 'scoop-select-dropdown', 'getDropdownGroups', 'dropdownTriggerTarget', 'dropdownOptionTarget', 'dropdownState', 'version: 13']) {
     assert.ok(pageLib.includes(token), 'page library must support inline dropdowns: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -406,7 +406,7 @@ test('gotoLeaf waits for the SPA hash route instead of reloading 900ms after nav
 test('wrong-task redirects are detected and never played as the requested task', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 12', 'function leafPath()', 'leafPath: leafPath()', 'function noticeButton()']) {
+  for (const token of ['version: 13', 'function leafPath()', 'leafPath: leafPath()', 'function noticeButton()']) {
     assert.ok(pageLib.includes(token), 'page library must expose leafPath and broader notice detection: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -422,7 +422,7 @@ test('wrong-task redirects are detected and never played as the requested task',
 test('video playback seeks to the last 3 seconds and falls back to rate when seeking fails', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 12', "action === 'seekNearEnd'", 'el.seekable', 'el.currentTime = target']) {
+  for (const token of ['version: 13', "action === 'seekNearEnd'", 'el.seekable', 'el.currentTime = target']) {
     assert.ok(pageLib.includes(token), 'page library must support seeking near the end: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -434,7 +434,7 @@ test('video playback seeks to the last 3 seconds and falls back to rate when see
 test('late learning notices are dismissed before resuming media or submitting', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  assert.ok(pageLib.includes('version: 12'), 'page library version must bump to 12');
+  assert.ok(pageLib.includes('version: 13'), 'page library version must bump to 12');
   assert.ok(pageLib.includes('notice: noticeTarget()'), 'mediaCmd must report a visible notice');
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
   for (const token of ["if (r?.notice)", "reason: 'notice-blocked'", 'if (snap.noticeVisible)', 'Some learning notices appear slightly after']) {
@@ -445,7 +445,7 @@ test('late learning notices are dismissed before resuming media or submitting', 
 test('submitted exercise score is extracted from the page and surfaced in results', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['.course-page-tip-score', '.course-page-tip-time', 'function pageResult()', 'version: 12', 'result: pageResult()']) {
+  for (const token of ['.course-page-tip-score', '.course-page-tip-time', 'function pageResult()', 'version: 13', 'result: pageResult()']) {
     assert.ok(pageLib.includes(token), 'page library must extract submission score: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -595,7 +595,7 @@ test('brush-hours mode opens a random required page and keeps activity alive', (
 
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 12', 'function idlePrompt()', '长时间未操作', 'idlePrompt: Boolean(idle.found)', 'idlePrompt,']) {
+  for (const token of ['version: 13', 'function idlePrompt()', '长时间未操作', 'idlePrompt: Boolean(idle.found)', 'idlePrompt,']) {
     assert.ok(pageLib.includes(token), 'page library must detect inactivity prompts: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -818,15 +818,15 @@ test('paragraph matching, sequence matching, vocabulary cards and pure reading a
   assert.equal(tasks[1].likelyManual, false, 'vocabulary cards must not be treated as manual');
 
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['function getSequence()', 'function sequenceDragTargets', 'sequenceState, sequenceDragTargets', 'sequence: getSequence()', 'richText:', 'vocabulary:', 'version: 12']) {
+  for (const token of ['function getSequence()', 'function sequenceDragTargets', 'sequenceState, sequenceDragTargets', 'sequence: getSequence()', 'richText:', 'vocabulary:', 'version: 13']) {
     assert.ok(pageLib.includes(token), 'page library must support sequence/vocabulary/rich text: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
-  for (const token of ['async function applySequenceAnswers', 'async function dragBetween', 'export async function traverseVocabulary', "callPlayer(cdp, 'sequenceDragTargets'", "kind === 'vocabulary'", 'snap.richText']) {
+  for (const token of ['async function applySequenceAnswers', 'async function dragBetween', 'export async function traverseVocabulary', "callPlayer(cdp, 'sequenceDragTargets'", "callPlayer(cdp, 'sequenceSortMove'", "kind === 'vocabulary'", 'snap.richText']) {
     assert.ok(player.includes(token), 'player must support new page kinds: ' + token);
   }
   const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
-  for (const token of ['traverseVocabulary(cdp', "kind === 'vocabulary'", "log('autoVocabulary'", 'pureReading ? 30 : undefined', 'E_VOCAB_STALLED']) {
+  for (const token of ['traverseVocabulary(cdp', "kind === 'vocabulary'", "log('autoVocabulary'", 'pureReading ? 180 : undefined', 'E_VOCAB_STALLED', 'attempt < 10']) {
     assert.ok(companion.includes(token), 'companion must process vocabulary and pure reading pages: ' + token);
   }
   const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');

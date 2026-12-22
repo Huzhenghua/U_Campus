@@ -6,7 +6,7 @@
 
 ## 下载与安装
 
-- **最新版本**：[v2.19.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.19.0/unipus-study-companion-2.19.0.zip)
+- **最新版本**：[v2.20.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.20.0/unipus-study-companion-2.20.0.zip)
 - **全部版本**：[Releases](https://github.com/Huzhenghua/U_Campus/releases)
 - 安装方式：下载对应的 `unipus-study-companion-<版本>.zip`，在 DSH 中安装/更新插件后**完整重启 DSH NEXT** 生效。
 
@@ -15,7 +15,7 @@
 - **仅必修**：只保留 `strategies.required=true` 的正式必修项；非必修内容不会出现在列表、不会被打开或自动处理。
 - **自动学习必修**：按队列打开未完成必修项，识别页面类型后处理。
   - 视频/音频：页面内真实播放，2x 倍速，实时检测暂停并恢复继续播放。
-  - 阅读：纯阅读页（`rich-text-read`）驻留约 30 秒；其他阅读按内容长度驻留。
+  - 阅读：纯阅读页（`rich-text-read`，Reading in detail）驻留约 3 分钟（180 秒）；其他阅读按内容长度驻留。
   - 词汇卡片：自动浏览全部卡片并验收平台进度。
   - 词汇学练（`vocabulary-learn-practice`）：电脑端被平台拦截、要求“请在手机APP中学习”的必修模块，自动调用移动端内容/答案/提交接口完成并验收进度。
   - 练习/答题：把题目整理后发到当前 DSH 对话，由 DSH AI 作答并调用 `unipus_answer_quiz` 工具填写、提交、验收；支持外部 AI 与面板手动答案兜底。
@@ -51,6 +51,7 @@ U_campus/
 
 | 版本 | 日期 | 发布说明 / 下载 |
 |---|---|---|
+| v2.20.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.20.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.20.0/unipus-study-companion-2.20.0.zip) |
 | v2.19.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.19.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.19.0/unipus-study-companion-2.19.0.zip) |
 | v2.18.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.18.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.18.0/unipus-study-companion-2.18.0.zip) |
 | v2.17.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.17.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.17.0/unipus-study-companion-2.17.0.zip) |

@@ -808,7 +808,8 @@ export class CompanionService {
           this.log('autoReading', { name: task.name });
           const pureReading = /^rich-text-read$/i.test(task.base || '') || /^interaction$/i.test(task.tab || '');
           const result = await dwellReading(cdp, {
-            seconds: this.autoOptions.studySeconds ?? (pureReading ? 30 : undefined),
+            // Reading in detail 需要约 3 分钟驻留（30 秒实测不够，平台不会标记完成）
+            seconds: this.autoOptions.studySeconds ?? (pureReading ? 180 : undefined),
             expectedPath: task.path,
             shouldStop: () => auto.stopRequested,
             onTick: (info) => { auto.detail = { elapsedSeconds: Math.floor(info.elapsedMs / 1000), totalSeconds: info.seconds }; },
@@ -831,7 +832,15 @@ export class CompanionService {
           else if (result.unsupported) outcome = { status: 'manual-or-unsupported' };
           else if (!result.ok) {
             outcome = { status: 'error', detail: { code: 'E_VOCAB_STALLED', message: '词汇卡片未能自动浏览完成' + (result.error ? '：' + result.error : '') } };
-          } else outcome = await this.verifyTaskOutcome(task);
+          } else {
+            outcome = await this.verifyTaskOutcome(task);
+            // 平台对词汇卡片的完成记录有延迟（实测点完最后一下后约 3–10 秒才 pass=1），
+            // 完成后最多再等 20 秒复查进度，避免被误判为未完成而跳过。
+            for (let attempt = 0; outcome.status !== 'done' && attempt < 10 && !auto.stopRequested; attempt++) {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              outcome = await this.verifyTaskOutcome(task);
+            }
+          }
         } else if (kind === 'quiz') {
           auto.phase = 'quiz';
           this.log('autoQuiz', { name: task.name });

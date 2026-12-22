@@ -1,5 +1,26 @@
 # 版本迭代记录
 
+## 2.20.0 — 2026-12-23
+
+**主题**：合并 Sunday-zr 2.14.0 的三处修复（Vocabulary 补点、Reading in detail 180 秒、拖动排序走 React fiber `onSortEnd`），修复“题目做不了”的问题。
+
+### 修复
+
+- **Reading in detail 驻留 30 秒 → 180 秒**：`rich-text-read` 纯阅读页实测需约 3 分钟；30 秒时平台不会标记完成。`companion.js` 的 `pureReading` 分支改为 `180`。
+- **拖动排序（sequence）拖拽无效**：react-sortable-hoc 列表对可信鼠标拖拽不敏感。新增页面库 `sequenceSortMove(oldIndex, newIndex)`：沿 `sequence-reply-view-item-text` 元素的 React fiber 链找到 `props.onSortEnd` 并调用 `onSortEnd({oldIndex,newIndex})`；`applySequenceAnswers` 先走 fiber，失败再回退原可信鼠标拖拽。页面库版本 12 → 13。
+- **Vocabulary 完成后平台记录延迟**：`traverseVocabulary` 连续点“下一个”到 45/45 后会再补点一次（`ratio === lastRatio` 时返回 completed），但平台进度有 3–10 秒落库延迟，原 `verifyTaskOutcome` 只查一次会误判为 verify-needed。`companion.js` 的 vocabulary 分支在 verify 未完成后最多再轮询 10 次 × 2 秒（20 秒）。
+
+### 文件变更
+
+- 改写：`lib/companion.js`、`lib/player.mjs`、`lib/pages/player.js`、`tests/unit.mjs`
+- 更新：`package.json`（2.20.0）、`README.md`、`unipus-study-companion/README.md`
+- 新增：`dist/unipus-study-companion-2.20.0.zip`
+
+### 测试结果
+
+- `node --check`（lib/player.mjs、lib/companion.js、lib/pages/player.js）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过
+
 ## 2.19.0 — 2026-12-23
 
 **主题**：支持电脑端被拦截、要求“请在手机APP中学习”的必修“词汇学练”（`vocabulary-learn-practice`）模块自动完成。
