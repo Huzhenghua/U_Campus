@@ -17,6 +17,7 @@ import {
   pickRandomHoursTask,
   hoursActivityPulse,
   traverseVocabulary,
+  completeVocabPractice,
   callPlayer,
 } from './player.mjs';
 import { aiConfig, aiConfigured, publicAiConfig, solveWithAI } from './ai.mjs';
@@ -553,6 +554,9 @@ export class CompanionService {
     if (task.complete) {
       throw new CompanionError('E_TASK_DONE', '这项必修内容已经完成，不会再次进入。');
     }
+    if (task.kind === 'vocab-practice') {
+      throw new CompanionError('E_VOCAB_PRACTICE_MOBILE', '词汇学练没有电脑端页面，请点击“开始自动学习”由插件自动完成。');
+    }
     await openLeaf(this.active, task);
     this.active.currentTaskId = task.id;
     this.media = null;
@@ -729,6 +733,32 @@ export class CompanionService {
       if (task.complete && !task.needsRedo) {
         this.pushResult(task, 'done', { progress: { pass: task.pass, pass2: task.pass2, duration: task.duration, score: task.score } });
         this.log('autoTaskDone', { name: task.name });
+        continue;
+      }
+
+      if (task.kind === 'vocab-practice') {
+        auto.kind = task.kind;
+        auto.phase = 'vocab-practice';
+        auto.detail = null;
+        this.log('autoVocabPractice', { name: task.name });
+        let outcome;
+        try {
+          const result = await completeVocabPractice(this.active, task);
+          outcome = await this.verifyTaskOutcome(task, { score: result.score });
+        } catch (error) {
+          outcome = { status: 'error', detail: normalizeError(error) };
+        }
+        this.pushResult(task, outcome.status, { detail: outcome.detail ?? null, progress: outcome.progress ?? null, kind: task.kind });
+        if (outcome.status === 'done') {
+          this.log('autoTaskDone', { name: task.name });
+          continue;
+        }
+        this.autoSkipped.add(task.id);
+        if (outcome.status === 'verify-needed') {
+          this.log('autoTaskVerifyNeeded', { name: task.name, status: outcome.status });
+          continue;
+        }
+        this.log('autoTaskError', { name: task.name, message: outcome.detail?.message || String(outcome.detail || outcome.status) });
         continue;
       }
 

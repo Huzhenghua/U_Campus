@@ -15,6 +15,7 @@
 | 7 | 2026-12-22 | `lib/player.mjs` / `lib/pages/player.js` | 一直卡在“程序正在初始化，请耐心等待” | 已解决 |
 | 8 | 2026-12-23 | `lib/player.mjs` | 批量取分接口全部返回 null（instance 编码错误） | 已解决 |
 | 9 | 2026-12-23 | `lib/quiz-types.mjs` | 普通填空题被误判为摘要/句子填空 | 已解决 |
+| 10 | 2026-12-23 | `lib/player.mjs` | 词汇学练提交返回“题目数量不匹配”/`index out of range` | 已解决 |
 
 ## #1 测试用例对象字面量键未加引号导致 SyntaxError
 
@@ -92,3 +93,11 @@
 - **现象**：新增题型专属提示词后，离线测试中普通填空题（`base: 'basic-fill'`）被分类为 `summary-fill`。
 - **原因**：`classifyQuestionTypes` 把题干中出现 `[blank#N]` 一律当作摘要/句子填空的特征，但 `[blank#N]` 是插件为所有填空统一生成的定位标记，并非摘要题独有。
 - **解决**：移除 `[blank#]` 判定条件，仅依据 `base/tab/directions` 中的 `fillblank/scoop/summary/table/摘要/表格/完成句子` 等特征识别摘要填空；普通填空回归 `fill-blank`，29 项测试通过。
+
+## #10 词汇学练提交返回“题目数量不匹配”/`index out of range`
+
+- **现象**：调研 `vocabulary-learn-practice` 时，第一次提交全部 11 道题（含 1 张学习卡片 + 10 道练习）返回 `{"code":300100,"message":"题目数量不匹配"}`；改为只提交 10 道练习后返回 `{"code":2,"message":"runtime error: index out of range [10] with length 10"}`。
+- **原因**：
+  1. 平台 `submit` 逻辑对 `isStudyQuestion` 为 true 的题目（`category=0` 的 Study 学习卡片）不会把其 `isCompleted`、`thirdPartyJudges` 加入提交数组，但 `quesDatas` 仍会包含该卡片；第一次把 11 项全部塞进 `isCompleted/thirdPartyJudges`，触发数量不匹配。
+  2. 只提交 10 道练习时 `quesDatas` 缺少学习卡片，服务端按内容题目顺序读取第 11 项时越界。
+- **解决**：`buildVocabPracticePayload` 构造 `quesDatas` 时包含全部题目（`instanceId` 使用内容项 `id`），而 `isCompleted`/`thirdPartyJudges` 仅包含 `category!==0` 且非 Discussion/RichTextRead 的题目；`submitType` 按平台规则在存在非 Study 题时为 1、全 Study 时为 2。修正后 `7fa174b850054bd` 提交返回 `code:0`、`score_avg:100`、`state:1`，进度变为 `pass=1/pass2=1`。同时记录：未开始过的模块 `GET /api/mobile/user_module/{courseId}/{groupId}` 返回 `data not exist` 属正常现象，进度应读取 `/progress/v2`；解析解密内容时需把 16 位以上数字 id 保留为字符串，避免 JS 精度丢失。

@@ -124,6 +124,12 @@ window.__ModuleLoader__.load({
       'error.E_BAD_ACTION': '缺少操作。',
       'error.E_METHOD': '不支持该请求方法。',
       'error.E_NOT_FOUND': '接口不存在。',
+      'error.E_VOCAB_PRACTICE_MOBILE': '词汇学练没有电脑端页面，请点击“开始自动学习”由插件自动完成。',
+      'error.E_VOCAB_PRACTICE_INPUT': '课程或用户信息不完整，请重新选择课程。',
+      'error.E_VOCAB_PRACTICE_CONTENT': '获取词汇学练内容失败。',
+      'error.E_VOCAB_PRACTICE_ANSWER': '获取词汇学练答案失败。',
+      'error.E_VOCAB_PRACTICE_SUBMIT': '词汇学练提交失败。',
+      'error.E_VOCAB_PRACTICE_VERIFY': '词汇学练提交后进度未更新。',
       autoTitle: '自动完成必修',
       autoStart: '开始自动学习',
       autoStop: '停止',
@@ -134,6 +140,7 @@ window.__ModuleLoader__.load({
       autoPhaseWatching: '正在 2x 播放：{name}',
       autoPhaseReading: '正在阅读驻留：{name}',
       autoPhaseQuiz: '正在读取题目：{name}',
+      autoPhaseVocabPractice: '正在自动完成词汇学练：{name}',
       autoPhaseSolving: '正在 AI 作答：{name}',
       autoPhaseSubmitting: '正在提交：{name}',
       autoPhaseNeedsAnswer: '等待你提供答案：{name}',
@@ -218,6 +225,7 @@ window.__ModuleLoader__.load({
       'log.autoWatching': '正在 2x 播放：{name}。',
       'log.autoReading': '正在阅读驻留：{name}。',
       'log.autoVocabulary': '正在自动浏览必修词汇卡片：{name}。',
+      'log.autoVocabPractice': '正在自动完成必修词汇学练：{name}。',
       'log.autoQuiz': '正在读取练习题：{name}。',
       'log.autoNeedsAnswer': '练习题需要答案：{name}。',
       'log.autoTaskDone': '必修项已完成：{name}。',
@@ -379,6 +387,12 @@ window.__ModuleLoader__.load({
       'error.E_BAD_ACTION': 'The action is missing.',
       'error.E_METHOD': 'That request method is not supported.',
       'error.E_NOT_FOUND': 'The endpoint was not found.',
+      'error.E_VOCAB_PRACTICE_MOBILE': 'Vocabulary practice has no desktop page. Click "Start auto study" to complete it automatically.',
+      'error.E_VOCAB_PRACTICE_INPUT': 'Course or user information is incomplete. Select the course again.',
+      'error.E_VOCAB_PRACTICE_CONTENT': 'Could not load vocabulary practice content.',
+      'error.E_VOCAB_PRACTICE_ANSWER': 'Could not load vocabulary practice answers.',
+      'error.E_VOCAB_PRACTICE_SUBMIT': 'Could not submit vocabulary practice.',
+      'error.E_VOCAB_PRACTICE_VERIFY': 'Progress was not updated after submitting vocabulary practice.',
       autoTitle: 'Auto-complete required items',
       autoStart: 'Start auto study',
       autoStop: 'Stop',
@@ -389,6 +403,7 @@ window.__ModuleLoader__.load({
       autoPhaseWatching: 'Playing at 2x: {name}',
       autoPhaseReading: 'Dwelling on reading: {name}',
       autoPhaseQuiz: 'Reading exercise: {name}',
+      autoPhaseVocabPractice: 'Completing vocabulary practice: {name}',
       autoPhaseSolving: 'Solving with AI: {name}',
       autoPhaseSubmitting: 'Submitting: {name}',
       autoPhaseNeedsAnswer: 'Waiting for your answers: {name}',
@@ -473,6 +488,7 @@ window.__ModuleLoader__.load({
       'log.autoWatching': 'Playing at 2x: {name}.',
       'log.autoReading': 'Dwelling on reading: {name}.',
       'log.autoVocabulary': 'Browsing required vocabulary cards automatically: {name}.',
+      'log.autoVocabPractice': 'Completing required vocabulary practice automatically: {name}.',
       'log.autoQuiz': 'Reading exercise: {name}.',
       'log.autoNeedsAnswer': 'Exercise needs answers: {name}.',
       'log.autoTaskDone': 'Required item complete: {name}.',
@@ -847,6 +863,7 @@ window.__ModuleLoader__.load({
           case 'watching': return T('autoPhaseWatching', { name });
           case 'reading': return T('autoPhaseReading', { name });
           case 'quiz': return T('autoPhaseQuiz', { name });
+          case 'vocab-practice': return T('autoPhaseVocabPractice', { name });
           case 'solving': return T('autoPhaseSolving', { name });
           case 'submitting': return T('autoPhaseSubmitting', { name });
           case 'needs-answer': return T('autoPhaseNeedsAnswer', { name });

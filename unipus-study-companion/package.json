@@ -1,6 +1,6 @@
 {
   "name": "@local/unipus-study-companion",
-  "version": "2.18.0",
+  "version": "2.19.0",
   "private": true,
   "license": "MIT",
   "description": "Required-only U Campus study companion. It reads only required items and can auto-play required media at 2x, dwell on required readings, and fill/submit required exercises by sending questions into the current DSH conversation for the DSH AI to answer via the unipus_answer_quiz tool (with external AI or manual answers as fallback). Optional content is never read or processed.",

@@ -1,6 +1,7 @@
 // U Campus player helpers: required-only task inventory, navigation, rendered snapshot,
 // media playback control, trusted option clicks, blank filling, submission, and progress checks.
 // Endpoint shapes and page automation adapted from 66Union/ucampus-auto (MIT); see THIRD_PARTY_NOTICES.md.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,10 +51,10 @@ export function flattenTaskTree(tree, progressByUnit) {
 
     const base = String(node.base || '');
     const tab = String(node.tab_type || '');
-    // 词汇学练 is a separate auxiliary module that the U Campus unit outline does not display
-    // (its leaves are still listed in the backend requiredTask array), so exclude it to keep
-    // the required list consistent with what the platform shows as unit required content.
-    if (/^vocabulary-learn-practice$/i.test(base) || nextNames.some((name) => /^(词汇学练|Vocabulary practice)$/i.test(name.trim()))) return;
+    // 词汇学练 has no desktop page (the PC player redirects it with a "请用手机 APP" notice),
+    // but it is a real required leaf in the backend task tree and can be completed through the
+    // mobile user_module/answer/submit endpoints used by the app.
+    const isVocabPractice = /^vocabulary-learn-practice$/i.test(base);
 
     const progress = progressByUnit?.[unit]?.leafs?.[id];
     if (!progress) missing.push(id);
@@ -63,21 +64,23 @@ export function flattenTaskTree(tree, progressByUnit) {
     const tabLower = tab.toLowerCase();
     const isRichText = /^rich-text-read$/i.test(base) || tabLower === 'interaction';
     const isVocabularyPage = /^vocabulary$/i.test(base) || tabLower === 'vocabulary';
-    const likelyManual = !isRichText && !isVocabularyPage && (/roleplay|presentation|discussion|multimedia_upload|scoopforsentencesrecord|exit_ticket/i.test(base)
+    const likelyManual = !isVocabPractice && !isRichText && !isVocabularyPage && (/roleplay|presentation|discussion|multimedia_upload|scoopforsentencesrecord|exit_ticket/i.test(base)
       || !['task', 'text', 'video', 'check'].includes(tabLower));
-    const kind = isVocabularyPage
-      ? 'vocabulary'
-      : isRichText
-        ? 'reading'
-        : tabLower === 'video'
-          ? 'media'
-          : tabLower === 'text'
-            ? 'reading'
-            : tabLower === 'task'
-              ? 'quiz'
-              : tabLower === 'check'
-                ? 'vocabulary'
-                : 'other';
+    const kind = isVocabPractice
+      ? 'vocab-practice'
+      : isVocabularyPage
+        ? 'vocabulary'
+        : isRichText
+          ? 'reading'
+          : tabLower === 'video'
+            ? 'media'
+            : tabLower === 'text'
+              ? 'reading'
+              : tabLower === 'task'
+                ? 'quiz'
+                : tabLower === 'check'
+                  ? 'vocabulary'
+                  : 'other';
 
     const unitLabel = /^Unit\b/i.test(unitTitle) ? unitTitle : 'Unit ' + unitNumber;
     tasks.push({
@@ -180,6 +183,164 @@ export async function fetchModuleScores(cdp, active, taskIds) {
   return raw && typeof raw === 'object' ? raw : {};
 }
 
+/**
+ * 词汇学练 (vocabulary-learn-practice) is delivered as an encrypted `unipus.<hex>` payload.
+ * The PC player never renders it, but the mobile endpoints used by the app accept the same
+ * content/answer/submit calls, so we can complete these required leaves directly.
+ */
+export function decryptUnipusPayload(cipher, key) {
+  if (typeof cipher !== 'string' || !cipher.startsWith('unipus.')) return cipher;
+  const hex = cipher.slice(7);
+  const decipher = crypto.createDecipheriv('aes-128-ecb', Buffer.from('1a2b3c4d' + String(key ?? ''), 'utf8'), null);
+  decipher.setAutoPadding(false);
+  const out = Buffer.concat([decipher.update(Buffer.from(hex, 'hex')), decipher.final()]);
+  let end = out.length;
+  while (end > 0 && out[end - 1] === 0) end--;
+  return out.subarray(0, end).toString('utf8');
+}
+
+/** Parse decrypted JSON while keeping 16+ digit numeric ids as strings (JS numbers would round them). */
+export function parseUnipusJson(text) {
+  return JSON.parse(String(text).replace(/("(?:id|quesId|instanceId)":)(\d{16,})/g, '$1"$2"'));
+}
+
+function buildDictationRecords(word, bank) {
+  const used = new Set();
+  const records = [];
+  for (const ch of String(word || '')) {
+    let index = -1;
+    for (let i = 0; i < bank.length; i++) {
+      if (bank[i] === ch && !used.has(i)) { index = i; break; }
+    }
+    if (index < 0) return null;
+    used.add(index);
+    records.push({ value: ch, index });
+  }
+  return records;
+}
+
+function buildVocabPracticeAnswer(content, answerItem) {
+  const replyType = String(content?.replyType || content?.type || '');
+  if (replyType === 'vocabulary') {
+    return {
+      answer: { value: [], children: [{ value: [], isDone: true }], progress: {}, record: { url: '' } },
+      answerVersion: 2,
+      judgeValue: '',
+    };
+  }
+  const parsed = answerItem?.answer ? JSON.parse(answerItem.answer) : null;
+  const answerText = String(parsed?.children?.[0]?.answers?.[0] ?? '');
+  if (replyType === 'word-dictation') {
+    const bank = String(content?.children?.[0]?.options?.[0]?.value || '');
+    const records = buildDictationRecords(answerText, bank);
+    const child = { value: [answerText], isDone: true };
+    if (records) child.extra = { records };
+    return { answer: { value: [], children: [child] }, answerVersion: answerText.length || 1, judgeValue: answerText };
+  }
+  return { answer: { value: [], children: [{ value: [answerText], isDone: true }] }, answerVersion: 1, judgeValue: answerText };
+}
+
+export function buildVocabPracticePayload(contentItems, answerItems, { courseId, groupId, openId, courseVersion = 0 } = {}) {
+  const answers = Array.isArray(answerItems) ? answerItems : [];
+  const answerById = new Map(answers.map((item) => [String(item.id), item]));
+  const quesDatas = [];
+  const isCompleted = [];
+  const judges = [];
+  for (let i = 0; i < (contentItems || []).length; i++) {
+    const item = contentItems[i];
+    const content = typeof item.content === 'string' ? JSON.parse(item.content) : (item.content || {});
+    const answerItem = answerById.get(String(item.id)) || answers[i] || {};
+    const built = buildVocabPracticeAnswer(content, answerItem);
+    quesDatas.push({
+      instanceId: String(item.id),
+      answer: JSON.stringify(built.answer),
+      context: JSON.stringify({ state: 'submitted' }),
+      contextVersion: 1,
+      answerVersion: built.answerVersion,
+    });
+    const isStudy = Number(content.category) === 0 || /^(discussion|rich-text-read)$/i.test(String(content.type || ''));
+    if (!isStudy) {
+      isCompleted.push(true);
+      judges.push({
+        value: built.judgeValue,
+        question_type: String(content.type || ''),
+        reply_type: String(content.replyType || content.children?.[0]?.replyType || content.type || ''),
+        versions: { course: Number(courseVersion) || 0, group: 1, template: 1, answer: 3, content: 0 },
+        payloads: [],
+      });
+    }
+  }
+  return {
+    quesDatas,
+    groupId,
+    isCompleted,
+    thirdPartyJudges: JSON.stringify(judges),
+    submitType: isCompleted.length > 0 ? 1 : 2,
+    hideLoading: false,
+    associationGroupId: '',
+    associationUnitId: '',
+    courseId,
+    openId,
+    version: 'default',
+  };
+}
+
+/** Complete one required 词汇学练 leaf through the mobile content/answer/submit endpoints. */
+export async function completeVocabPractice(active, task) {
+  const tab = await getTab('P');
+  if (!tab) throw new CompanionError('E_PLAYER_TAB_MISSING', '学习窗口未打开，请重新选择课程。');
+  const instance = active?.tutorial?.instanceId;
+  const groupId = task?.id;
+  const openId = active?.ssoId;
+  if (!instance || !groupId || !openId) {
+    throw new CompanionError('E_VOCAB_PRACTICE_INPUT', '课程或用户信息不完整，请重新选择课程。');
+  }
+  let cdp;
+  try {
+    cdp = await connectCDP(tab.wsUrl, 'tab P');
+    const headers = progressHeaders(active);
+    let courseVersion = numberOr(active.courseVersion, 0);
+    if (!courseVersion) {
+      const treeResponse = await pageFetch(cdp, `${UCONTENT}/course/api/course/${instance}/default`, { headers });
+      courseVersion = numberOr(treeResponse.json?.version, 0);
+      if (courseVersion) active.courseVersion = courseVersion;
+    }
+    const contentRes = await pageFetch(cdp, `${UCONTENT}/course/api/v3/content/${instance}/${groupId}/default`, { headers });
+    if (contentRes.status !== 200 || contentRes.json?.code !== 0) {
+      throw new CompanionError('E_VOCAB_PRACTICE_CONTENT', '获取词汇学练内容失败。', '', { status: contentRes.status, code: contentRes.json?.code });
+    }
+    const contentItems = parseUnipusJson(decryptUnipusPayload(contentRes.json.content, contentRes.json.k));
+    const answerRes = await pageFetch(cdp, `${UCONTENT}/course/api/v3/answer/${instance}/${groupId}/default`, { headers });
+    if (answerRes.status !== 200 || answerRes.json?.code !== 0) {
+      throw new CompanionError('E_VOCAB_PRACTICE_ANSWER', '获取词汇学练答案失败。', '', { status: answerRes.status, code: answerRes.json?.code });
+    }
+    const answerItems = parseUnipusJson(decryptUnipusPayload(answerRes.json.data ?? answerRes.json.content, answerRes.json.k));
+    const body = buildVocabPracticePayload(contentItems, answerItems, { courseId: instance, groupId, openId, courseVersion });
+    const submitRes = await pageFetch(cdp, `${UCONTENT}/course/api/v3/newExploration/submit`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json; charset=utf-8' },
+      body,
+      timeoutMs: 60000,
+    });
+    if (submitRes.status !== 200 || submitRes.json?.code !== 0) {
+      throw new CompanionError('E_VOCAB_PRACTICE_SUBMIT', '词汇学练提交失败。', '', { status: submitRes.status, code: submitRes.json?.code, message: submitRes.json?.message });
+    }
+    const submitState = submitRes.json?.data?.state || {};
+    const progressRes = await pageFetch(cdp, `${UCONTENT}/api/mobile/user_module/${instance}/${groupId}/progress/v2`, { headers });
+    const progressState = progressRes.json?.data?.state || {};
+    const passed = Number(progressState.state || submitState.state || 0) === 1
+      || Number(progressState.score_avg ?? submitState.score_avg ?? 0) > 0;
+    if (!passed) throw new CompanionError('E_VOCAB_PRACTICE_VERIFY', '词汇学练提交后进度未更新。');
+    return {
+      ok: true,
+      score: progressState.score_avg ?? submitState.score_avg ?? null,
+      scorePct: progressState.score_pct ?? submitState.score_pct ?? null,
+    };
+  } finally {
+    if (cdp) cdp.close();
+  }
+}
+
 export async function loadInventory(active, { refreshScores = false } = {}) {
   const tab = await getTab('P');
   if (!tab) throw new CompanionError('E_PLAYER_TAB_MISSING', '学习窗口未打开，请重新选择课程。');
@@ -198,6 +359,8 @@ export async function loadInventory(active, { refreshScores = false } = {}) {
     let tree = treeResponse.json.course;
     if (typeof tree === 'string') tree = JSON.parse(tree);
     if (!tree?.units) throw new CompanionError('E_TREE_SHAPE', '课程目录结构异常，暂时无法读取。');
+    const courseVersion = numberOr(treeResponse.json.version, 0);
+    active.courseVersion = courseVersion;
 
     const units = tree.units.map((unit) => unit.url).filter(Boolean);
     const progressByUnit = await fetchUnitProgress(cdp, active, instance, ssoId, units);
@@ -240,7 +403,7 @@ export async function loadInventory(active, { refreshScores = false } = {}) {
       lastRecord = root.json?.rt?.last_record || null;
     } catch {}
 
-    return { tree, units, tasks: inventory.tasks, missingProgress: inventory.missing, lastRecord };
+    return { tree, units, tasks: inventory.tasks, missingProgress: inventory.missing, lastRecord, courseVersion };
   } finally {
     if (cdp) cdp.close();
   }
@@ -343,8 +506,11 @@ export async function enterTutorial(tutorial, auth) {
   };
   const inventory = await loadInventory(active);
   // A bare player URL can remain stuck on "程序正在初始化"; open a concrete task
-  // (first unfinished required one) so the tab is usable immediately.
-  const initialTask = inventory.tasks.find((task) => !task.complete) || inventory.tasks[0];
+  // (first unfinished required one) so the tab is usable immediately. 词汇学练 has no
+  // desktop page and would redirect, so never use it as the initial page.
+  const initialTask = inventory.tasks.find((task) => !task.complete && task.kind !== 'vocab-practice')
+    || inventory.tasks.find((task) => task.kind !== 'vocab-practice')
+    || null;
   if (initialTask) {
     try {
       const tab = await getTab('P');
@@ -1100,7 +1266,7 @@ export async function readMediaState() {
 
 /** Pick a random required task for the brush-hours mode. Prefer reading/media pages over quizzes. */
 export function pickRandomHoursTask(tasks, random = Math.random) {
-  const required = (tasks || []).filter((task) => task && task.required);
+  const required = (tasks || []).filter((task) => task && task.required && task.kind !== 'vocab-practice');
   if (!required.length) return null;
   const preferred = required.filter((task) => task.kind === 'reading' || task.kind === 'media' || task.kind === 'vocabulary' || task.tab === 'text' || task.tab === 'video');
   const pool = preferred.length ? preferred : required;

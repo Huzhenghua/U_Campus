@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Offline tests only: no network, no account data, no Edge.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { flattenTaskTree, playerUrlFor, classifySnapshot, publicQuizSnapshot, pickRandomHoursTask } from '../lib/player.mjs';
+import { flattenTaskTree, playerUrlFor, classifySnapshot, publicQuizSnapshot, pickRandomHoursTask, decryptUnipusPayload, parseUnipusJson, buildVocabPracticePayload } from '../lib/player.mjs';
 import { normalizeCourses } from '../lib/app.mjs';
 import { buildSolverMessages, parseSolverResponse } from '../lib/ai.mjs';
 import { createQuizTool, formatQuizPrompt, QUIZ_TOOL_NAME } from '../lib/dsh-tool.mjs';
@@ -130,7 +131,7 @@ test('mobile-only pages are classified for skipping before quiz/media handling',
   assert.ok(player.includes('await sleep(500)'), 'watchMedia must poll media state in real time');
 });
 
-test('hidden vocabulary practice module is excluded from required inventory', () => {
+test('required vocabulary-learn-practice modules are included and build mobile submit payloads', () => {
   const tree = { units: [
     { url: 'u1', name: 'A new journey in life', children: [
       { url: 's1', name: 'Reading', children: [
@@ -146,9 +147,65 @@ test('hidden vocabulary practice module is excluded from required inventory', ()
     vocab: { state: { pass: 0, pass2: 0 }, strategies: { required: true } },
   } } };
   const inventory = flattenTaskTree(tree, progress);
-  assert.deepEqual(inventory.tasks.map((task) => task.id), ['normal']);
+  assert.deepEqual(inventory.tasks.map((task) => task.id), ['normal', 'vocab']);
   assert.deepEqual(inventory.missing, []);
   assert.equal(inventory.tasks.every((task) => task.required === true), true);
+  assert.equal(inventory.tasks[1].kind, 'vocab-practice');
+  assert.equal(inventory.tasks[1].likelyManual, false, 'vocabulary practice is auto-completable through the mobile API');
+
+  const key = '20261222';
+  const plain = JSON.stringify({ hello: 'world' });
+  const cipher = crypto.createCipheriv('aes-128-ecb', Buffer.from('1a2b3c4d' + key, 'utf8'), null);
+  cipher.setAutoPadding(false);
+  const padded = Buffer.concat([Buffer.from(plain, 'utf8'), Buffer.alloc(16 - (Buffer.byteLength(plain) % 16))]);
+  const encrypted = 'unipus.' + Buffer.concat([cipher.update(padded), cipher.final()]).toString('hex');
+  assert.equal(decryptUnipusPayload(encrypted, key), plain);
+
+  const parsed = parseUnipusJson('{"id":1719920246414041107,"quesId":"1665193343628140544"}');
+  assert.equal(parsed.id, '1719920246414041107');
+  assert.equal(parsed.quesId, '1665193343628140544');
+
+  const contentItems = [
+    { id: '1719920246414041107', content: JSON.stringify({ type: 'vocabulary', category: 0 }) },
+    { id: '1719920246414041108', content: JSON.stringify({ type: 'word-dictation', replyType: 'word-dictation', category: 6, children: [{ options: [{ value: 'nlcoostqdhxmsub' }] }] }) },
+    { id: '1719920246414041109', content: JSON.stringify({ type: 'basic', replyType: 'singlechoice', category: 6 }) },
+  ];
+  const answerItems = [
+    { id: '1719920246414041107', answer: '' },
+    { id: '1719920246414041108', answer: JSON.stringify({ children: [{ answers: ['blossom'] }] }) },
+    { id: '1719920246414041109', answer: JSON.stringify({ children: [{ answers: ['D'] }] }) },
+  ];
+  const payload = buildVocabPracticePayload(contentItems, answerItems, { courseId: 'course-v2:x', groupId: 'vocab', openId: 'u1', courseVersion: 147711 });
+  assert.equal(payload.quesDatas.length, 3);
+  assert.equal(payload.quesDatas[0].instanceId, '1719920246414041107');
+  assert.equal(payload.isCompleted.length, 2, 'study-phase vocabulary card must be excluded from isCompleted');
+  assert.equal(payload.submitType, 1);
+  assert.deepEqual(JSON.parse(payload.quesDatas[2].answer).children[0].value, ['D']);
+  const dictation = JSON.parse(payload.quesDatas[1].answer).children[0];
+  assert.deepEqual(dictation.value, ['blossom']);
+  assert.equal(dictation.extra.records.length, 7);
+  const judges = JSON.parse(payload.thirdPartyJudges);
+  assert.equal(judges.length, 2);
+  assert.equal(judges[0].value, 'blossom');
+  assert.equal(judges[1].value, 'D');
+  assert.equal(payload.courseId, 'course-v2:x');
+  assert.equal(payload.groupId, 'vocab');
+  assert.equal(payload.openId, 'u1');
+  assert.equal(payload.version, 'default');
+
+  const here = new URL('.', import.meta.url);
+  const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
+  for (const token of ['export async function completeVocabPractice', "? 'vocab-practice'", 'buildVocabPracticePayload']) {
+    assert.ok(player.includes(token), 'player must support vocabulary practice completion: ' + token);
+  }
+  const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
+  for (const token of ["task.kind === 'vocab-practice'", 'completeVocabPractice(this.active, task)', "log('autoVocabPractice'", 'E_VOCAB_PRACTICE_MOBILE']) {
+    assert.ok(companion.includes(token), 'companion must process vocabulary practice tasks: ' + token);
+  }
+  const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');
+  for (const token of ['log.autoVocabPractice', 'autoPhaseVocabPractice', 'error.E_VOCAB_PRACTICE_SUBMIT', 'error.E_VOCAB_PRACTICE_MOBILE']) {
+    assert.ok(client.includes(token), 'panel must translate vocabulary practice logs/errors: ' + token);
+  }
 });
 
 test('unit labels are attached to required tasks even when unit names omit the Unit number', () => {
@@ -332,7 +389,7 @@ test('stuck initialization is detected and recovered by reloading the target has
     assert.ok(pageLib.includes(token), 'snapshot must flag the initialization screen: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
-  for (const token of ['snap.isPlayer && !snap.initializing', 'if (quick?.initializing)', "'E_PLAYER_INIT_STUCK'", 'const initialTask = inventory.tasks.find((task) => !task.complete)']) {
+  for (const token of ['snap.isPlayer && !snap.initializing', 'if (quick?.initializing)', "'E_PLAYER_INIT_STUCK'", "const initialTask = inventory.tasks.find((task) => !task.complete && task.kind !== 'vocab-practice')"]) {
     assert.ok(player.includes(token), 'player must recover from stuck initialization: ' + token);
   }
 });

@@ -1,5 +1,48 @@
 # 版本迭代记录
 
+## 2.19.0 — 2026-12-23
+
+**主题**：支持电脑端被拦截、要求“请在手机APP中学习”的必修“词汇学练”（`vocabulary-learn-practice`）模块自动完成。
+
+### 功能说明
+
+- **纳入必修清单**：`flattenTaskTree` 不再排除 `vocabulary-learn-practice`，改为 `kind: 'vocab-practice'`、`likelyManual: false`；仅保留平台进度中 `strategies.required=true` 的正式必修项（实测本课程 48 个词汇学练中 32 个为必修，其余 16 个为选修自动忽略）。
+- **移动端接口完成**：新增 `completeVocabPractice(active, task)`：
+  - `GET /course/api/v3/content/{courseId}/{groupId}/default` 获取加密内容，`GET /course/api/v3/answer/{courseId}/{groupId}/default` 获取标准答案，使用 `AES-128-ECB`（key = `1a2b3c4d` + 响应 `k`）解密；解析 JSON 时保留 16 位以上数字 id 为字符串，避免 JS 精度丢失。
+  - 按题型构造答案：学习卡片（`vocabulary`，含无 `replyType` 的同类项）、听音拼写（`word-dictation`，按选项字母池生成 `extra.records`）、单选（`singlechoice`，直接使用标准答案字母）。
+  - 构造 `quesDatas`（包含全部题目，含学习卡片）、`isCompleted` 与 `thirdPartyJudges`（仅非 Study 题目，`category=0` 的学习卡片不纳入），`submitType` 按平台 `getSubmitType` 规则计算，`POST /course/api/v3/newExploration/submit` 提交，再用 `/api/mobile/user_module/{courseId}/{groupId}/progress/v2` 验收 `state=1`。
+  - 实测：Unit 1 `iExplore 1-3`、`iExplore 1-4` 均返回 `score_avg=100`、`state=1`，平台进度 `pass/pass2` 变为 1/1。
+- **自动学习流程**：`runAutoLoop` 在打开页面前拦截 `kind === 'vocab-practice'`，直接调用 `completeVocabPractice` 并验收进度，不再触发电脑端重定向；失败按既有规则记录错误并跳过。
+- **避免误跳转**：选择课程时初始打开任务、刷课时随机任务都跳过 `vocab-practice`；手动“打开”该任务会提示改用“开始自动学习”。
+- 新增文案：`autoPhaseVocabPractice`、`log.autoVocabPractice`、`error.E_VOCAB_PRACTICE_MOBILE/INPUT/CONTENT/ANSWER/SUBMIT/VERIFY`。
+
+### 与 2.18.0 的对照
+
+| 项目 | 2.18.0 | 2.19.0 |
+|---|---|---|
+| 词汇学练必修项 | 被 `flattenTaskTree` 排除，不显示不处理 | 纳入必修清单，`kind=vocab-practice`，自动完成 |
+| 完成方式 | 无（电脑端点击会提示“请在手机APP中学习”并重定向） | 调用移动端 content/answer/submit 接口，使用平台标准答案提交并验收 |
+| 初始页面/刷课时 | 可能选中词汇学练导致重定向 | 自动跳过 `vocab-practice` |
+| 手动打开 | 触发 `E_TASK_REDIRECTED` | 明确提示“词汇学练没有电脑端页面，请点击开始自动学习” |
+| 文案字典 | 252 键 | 260 键（新增 1 个阶段、1 个日志、6 个错误文案） |
+| 测试 | 30 项 | 30 项（原“排除词汇学练”用例改为“纳入并构造移动端提交载荷”） |
+| 构建产物 | `dist/unipus-study-companion-2.18.0.zip` | `dist/unipus-study-companion-2.19.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/player.mjs`（`flattenTaskTree` 纳入 `vocab-practice`；新增 `decryptUnipusPayload`、`parseUnipusJson`、`buildVocabPracticePayload`、`completeVocabPractice`；`loadInventory` 记录 `courseVersion`；初始任务与刷课时排除 `vocab-practice`）
+- 改写：`lib/companion.js`（导入并调用 `completeVocabPractice`；`runAutoLoop` 增加 `vocab-practice` 分支；`openTask` 增加手动打开提示）
+- 改写：`client.js`（新增 `autoPhaseVocabPractice`、`log.autoVocabPractice` 及 6 个 `E_VOCAB_PRACTICE_*` 中英文文案与阶段展示）
+- 更新：`tests/unit.mjs`（新增词汇学练纳入、AES 解密、id 保留、提交载荷构造与模块接线检查）、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#10）
+
+### 测试结果
+
+- `node --check`（`lib/player.mjs`、`lib/companion.js`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（30 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（260 键中英文一致）
+- 实机验证：`completeVocabPractice` 对未完成必修词汇学练 `7fa1eac7c00c0fd` 返回 `{ok:true, score:100, scorePct:1}`，刷新进度 `pass=1/pass2=1/complete=true`；此前 `7fa174b850054bd` 同样由 0 分变为 100 分。
+
 ## 2.18.0 — 2026-12-23
 
 **主题**：支持段落匹配、单词-释义排序匹配（`sequence`）、词汇卡片页（`vocabulary`），并将纯阅读页（`rich-text-read`）改为约 30 秒驻留。
