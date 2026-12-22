@@ -1,0 +1,650 @@
+# 版本迭代记录
+
+## 2.18.0 — 2026-12-23
+
+**主题**：支持段落匹配、单词-释义排序匹配（`sequence`）、词汇卡片页（`vocabulary`），并将纯阅读页（`rich-text-read`）改为约 30 秒驻留。
+
+### 功能说明
+
+- **段落匹配**：题型识别新增 `paragraph-match`（下拉选项为 `Para. 1…` 或题干要求定位段落），专属提示词要求圈出关键词/同义改写、逐段定位并注意段落可重复使用，输出段落选项字母。
+- **配对/排序匹配（`sequence`）**：
+  - 页面库新增 `getSequence()` / `sequenceState()` / `sequenceDragTargets()`，提取单词列表（`seq-1`…）与释义 A–G 及当前顺序。
+  - 快照新增 `sequence` 字段；`publicQuizSnapshot`、DSH 提示词与外部 AI payload 均包含配对题数据，题型新增 `matching` 专属提示词。
+  - `applyAnswers` 新增 `applySequenceAnswers`：把 AI 返回的单词→释义字母映射转换为目标顺序，使用可信鼠标拖拽逐项调整释义行顺序，并在拖拽后校验最终顺序；`submitCurrent` 允许仅包含 `sequence` 的页面提交。
+  - 实测：Unit 6 Exercise 2 成功提取 7 个单词与 A–G 释义，交换前两项后顺序正确变为 `B,A,C,D,E,F,G`，再恢复为 `A,B,C,D,E,F,G`。
+- **词汇卡片页（`vocabulary`）**：`flattenTaskTree` 不再把 `vocabulary`/`Vocabulary` 标为人工任务，`kind` 为 `vocabulary`；`classifySnapshot` 返回 `vocabulary`；新增 `traverseVocabulary()` 自动点击 `.action.next` 浏览全部卡片，直到 `ratio` 不再变化或按钮禁用，然后验收平台进度。实测 Unit 6 Reading Vocabulary 47 张卡片自动浏览后平台进度标记完成。
+- **纯阅读页（`rich-text-read`）**：不再被当作 `manual` 或 `reading-audio`，`kind` 为 `reading`、`classifySnapshot` 返回 `reading`；自动学习驻留 30 秒（未显式配置 `studySeconds` 时）后验收进度。
+- 新增日志/错误文案：`log.autoVocabulary`、`error.E_VOCAB_STALLED`。
+
+### 与 2.17.0 的对照
+
+| 项目 | 2.17.0 | 2.18.0 |
+|---|---|---|
+| 段落匹配 | 仅通用下拉提示 | 新增 `paragraph-match` 专属提示词 |
+| 单词-释义配对 | 不支持（`sequence` 页面无法作答） | 提取 `sequence`、AI 输出单词→释义字母、拖拽重排后提交 |
+| 词汇卡片页 | 按人工任务跳过 | 自动浏览全部卡片并验收 |
+| 纯阅读页 | 误判为 `manual` / `reading-audio` | 识别为 `reading`，驻留约 30 秒 |
+| 页面库版本 | `version = 11` | 升为 `12`（新增 `sequenceState/sequenceDragTargets`、`richText/vocabulary` 快照字段） |
+| 文案字典 | 250 键 | 252 键（新增 `log.autoVocabulary`、`error.E_VOCAB_STALLED`） |
+| 测试 | 29 项 | 30 项（新增段落匹配/排序匹配/词汇/纯阅读检查） |
+| 构建产物 | `dist/unipus-study-companion-2.17.0.zip` | `dist/unipus-study-companion-2.18.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（版本 12；`getSequence/sequenceState/sequenceDragTargets`；快照新增 `sequence/richText/vocabulary`）
+- 改写：`lib/player.mjs`（`kind`/`likelyManual` 支持阅读与词汇页；`applySequenceAnswers`/`dragBetween`；`traverseVocabulary`；`publicQuizSnapshot` 增加 `sequence`；`classifySnapshot` 支持新页面类型）
+- 改写：`lib/companion.js`（导入 `traverseVocabulary`；新增 `vocabulary` 分支；`rich-text-read` 30 秒驻留；`autoVocabulary` 日志）
+- 改写：`lib/quiz-types.mjs`（新增 `paragraph-match`、`matching` 分类与专属规则）
+- 改写：`lib/dsh-tool.mjs`（提示词与工具说明加入配对题 `seq-*`）
+- 改写：`lib/ai.mjs`（payload 加入 `sequence` 与 `matching` items；system prompt 加入配对规则）
+- 改写：`client.js`（新增 `log.autoVocabulary`、`error.E_VOCAB_STALLED` 中英文文案）
+- 更新：`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node --check`（`lib/pages/player.js`、`lib/player.mjs`、`lib/companion.js`、`lib/quiz-types.mjs`、`lib/dsh-tool.mjs`、`lib/ai.mjs`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（30 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（252 键中英文一致）
+- 实机验证：`sequence` 页面提取与拖拽重排通过；`vocabulary` 页面 47 张卡片自动浏览后平台标记完成。
+
+## 2.17.0 — 2026-12-23
+
+**主题**：为向 AI 提问的每个题型设计专属提示词，提高答题正确率。
+
+### 功能说明
+
+- 新增共享题型识别模块 `lib/quiz-types.mjs`：根据 `base/tab`、题目要求 `directions`、题干与选项/填空结构、词库、材料、听力转写等自动识别题型，并输出中英文专属作答要求。
+- 覆盖题型与专属策略：
+  - 内嵌下拉选择（Collocations）：判断词性、搭配和语义，只输出选项字母。
+  - 选词填空：必须从词库选词，按语法变形、注意固定搭配且不重复用词。
+  - 摘要/句子填空：结合上下文、语法与搭配，只填当前 `[blank#N]` 对应的缺失词/短语。
+  - 普通填空：根据题干、上下文、语法和搭配填写，保持时态/单复数/大小写。
+  - 简答题/改写：严格按题目要求，改写保持原意，输出完整句子，不加题号/解释/多版本。
+  - 翻译：保持时态、语态、主谓一致与文化/专业表达，输出完整自然译文。
+  - 单项选择 / 多项选择：逐项排除与核对，多选输出逗号分隔的完整字母集合。
+  - 判断题：逐点核对材料，注意绝对化词、否定、因果和范围，选择对应 True/False 的选项字母。
+  - 阅读理解：定位题干/选项关键词与原文证据，警惕偷换概念、范围扩大、无中生有和因果倒置。
+  - 听力题：以 `[听力转写]` 为主要依据，预测考点并定位同义替换与干扰项。
+  - 词汇题：结合词义、词性、搭配、构词法和上下文作答。
+- DSH 对话提示词 `formatQuizPrompt` 新增“本题题型”和“[题型专属要求]”段落；外部 AI 求解器 `buildSolverMessages` 的 system prompt 按当前页面题型只加入对应规则，并在 payload 中附带 `questionTypes/questionTypeLabels`。
+- `pending` 增加 `tab` 字段，便于结合 `base/tab` 识别题型。
+
+### 与 2.16.0 的对照
+
+| 项目 | 2.16.0 | 2.17.0 |
+|---|---|---|
+| 题型提示词 | 通用提示 + 少量条件提示（选词填空/简答） | 按题型识别结果生成专属提示词（12 类题型策略） |
+| 题型识别 | 无独立分类 | `lib/quiz-types.mjs` 统一识别并输出中英文规则 |
+| DSH 提示词 | 通用作答说明 | 增加“本题题型”和“[题型专属要求]”段落 |
+| 外部 AI 提示词 | 单一通用 system 规则 | 通用规则 + 当前页面题型专属规则，payload 附带题型字段 |
+| 测试 | 28 项 | 29 项（新增各题型分类与专属提示词检查） |
+| 构建产物 | `dist/unipus-study-companion-2.16.0.zip` | `dist/unipus-study-companion-2.17.0.zip` |
+
+### 文件变更
+
+- 新增：`lib/quiz-types.mjs`（题型分类、中文/英文专属作答规则）
+- 改写：`lib/dsh-tool.mjs`（DSH 提示词注入题型与专属要求）
+- 改写：`lib/ai.mjs`（外部 AI system prompt 注入题型专属规则与 payload 字段）
+- 改写：`lib/companion.js`（`pending` 增加 `tab` 字段）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#9）
+
+### 测试结果
+
+- `node --check`（`lib/quiz-types.mjs`、`lib/dsh-tool.mjs`、`lib/ai.mjs`、`lib/companion.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（29 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（250 键中英文一致）
+
+## 2.16.0 — 2026-12-23
+
+**主题**：新增“刷课时”模式：随机进入必修页面、自动模拟操作躲避长时间未操作限制，支持随时停止、定时停止，以及关闭后 1 分钟内关机（可取消）。
+
+### 功能说明
+
+- 面板新增“刷课时”卡片：
+  - 点击“开始刷课时”后从当前课程的必修页面中随机选择一个进入（优先阅读/视频页，避免练习页）。
+  - 每 20–40 秒随机模拟鼠标移动、滚轮滚动、Shift 按键事件；页面库新增 `idlePrompt()` 检测“长时间未操作/继续学习”等提示并自动点击继续；若媒体暂停则按 1x 恢复播放；学习页面被跳转时自动重新打开原刷课时页面。
+  - 可随时点击“停止刷课时”，也可填写分钟数定时关闭（留空为不定时，范围 1–1440 分钟）。
+  - 可选勾选“关闭后 1 分钟内关机（可取消）”：刷课时结束（手动停止、定时结束或关闭学习窗口）时调用 `lib/power.mjs` 执行 `shutdown /s /t 60`，面板显示倒计时并可点击“取消关机”执行 `shutdown /a`；取消失败会报错并提示手动取消。重新开始刷课时会自动取消尚未执行的关机倒计时。
+  - 刷课时运行期间会阻止自动学习/打开任务等操作；自动学习运行期间也会阻止开始刷课时，避免互相抢占学习窗口。
+
+### 与 2.15.0 的对照
+
+| 项目 | 2.15.0 | 2.16.0 |
+|---|---|---|
+| 学习模式 | 仅自动完成必修 | 新增独立“刷课时”模式，可与自动学习互斥运行 |
+| 页面选择 | 按队列顺序处理未完成必修 | 从必修页面随机选择（优先阅读/视频页） |
+| 防长时间未操作 | 无 | 随机模拟鼠标/滚轮/按键，自动关闭未操作提示，恢复暂停媒体，页面被跳转自动恢复 |
+| 停止方式 | 仅手动停止/整轮结束 | 随时手动停止 + 分钟数定时关闭 |
+| 关机选项 | 无 | 关闭后 60 秒关机，面板倒计时，可取消（`shutdown /a`） |
+| 页面库版本 | `version = 10` | 升为 `11`（新增 `idlePrompt()` 与快照 `idlePrompt` 字段） |
+| 文案字典 | 212 键 | 250 键（新增刷课时、关机与日志/错误文案，中英文一致） |
+| 测试 | 26 项 | 28 项（新增刷课时随机选页/模拟活动、60 秒关机与取消检查） |
+| 构建产物 | `dist/unipus-study-companion-2.15.0.zip` | `dist/unipus-study-companion-2.16.0.zip` |
+
+### 文件变更
+
+- 新增：`lib/power.mjs`（系统关机/取消关机命令封装，`SHUTDOWN_DELAY_SECONDS = 60`，支持 `DSH_UNIPUS_DISABLE_SHUTDOWN=1` 测试禁用）
+- 改写：`lib/pages/player.js`（页面库版本 11，新增 `idlePrompt()`、快照 `idlePrompt/idlePromptText`）
+- 改写：`lib/player.mjs`（新增 `pickRandomHoursTask`、`hoursActivityPulse`）
+- 改写：`lib/companion.js`（刷课时状态机、定时器、活动循环、页面跳转恢复、关机安排/取消、互斥控制）
+- 改写：`client.js`（刷课时卡片、分钟输入、关机勾选、倒计时/取消按钮、新增中英文文案与样式）
+- 更新：`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node --check`（`lib/pages/player.js`、`lib/player.mjs`、`lib/companion.js`、`lib/power.mjs`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（28 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（250 键中英文一致）
+- 关机测试通过 `DSH_UNIPUS_DISABLE_SHUTDOWN=1` 禁用真实关机，仅校验命令参数为 `shutdown /s /t 60` 与取消参数 `/a`。
+
+## 2.15.0 — 2026-12-23
+
+**主题**：必修测试低于 60 分标记为“需重做”，每轮点击“开始自动学习”时自动重新填写并提交。
+
+### 分数来源与判定
+
+- 平台进度接口只返回 `pass/pass2/perm`，不含分数；分数通过 ucontent 移动端模块接口两步读取：
+  1. `GET https://ucontent.unipus.cn/api/mobile/user_module/{instance}/{leafId}` → `data.state.version`；
+  2. `GET .../{leafId}-{version}` → `data.state.__EXTEND_DATA__.__SUBMIT_INFO__.state.score_avg`（缺失时用 `record_grade.scorePct * 100`）。
+- 注意 `instance` 含 `+`，拼接 URL 时不能 `encodeURIComponent`（否则服务端返回 `data not exist`）。
+- 判定规则：必修 quiz 且已完成且分数 `< 60` → `needsRedo: true`；面板与自动学习队列都把这类任务视为待完成。
+- 成绩缓存：`active.scoreCache` 缓存 5 分钟，`loadInventory` 仅补齐缺失/过期分数；`refreshTaskProgress` 打开任务前刷新单任务分数；提交后优先使用页面分数横幅并回写缓存。
+- 每轮点击“开始自动学习”会重置 `autoSkipped`，因此低分项会再次进入队列重新作答；同一轮内重做后仍 `< 60` 会通过 `autoSkipped` 跳过，避免无限循环。
+
+### 与 2.14.0 的对照
+
+| 项目 | 2.14.0 | 2.15.0 |
+|---|---|---|
+| 分数读取 | 仅在提交后读取页面分数横幅用于展示 | 额外批量读取已完成必修练习的平台历史分数（并发 6，实测 90 题约 3.5s） |
+| 低分处理 | 提交后不再处理 | 低于 60 分标记 `needsRedo`，面板显示“需重做”与得分标签，摘要显示“需重做 · N” |
+| 待完成判定 | 未完成必修 | 未完成必修 + 已完成但 `needsRedo` 的必修 |
+| 自动学习队列 | 只处理未完成项 | 每轮开始重新纳入低分项二次作答；同轮重做后仍低分跳过并记录日志 `autoRedoNeeded` |
+| 完成判定 | 所有必修 `complete` | 所有必修 `complete` 且非 `needsRedo` |
+| 文案字典 | 210 键 | 212 键（新增 `redoTag`、`log.autoRedoNeeded`，中英文一致） |
+| 测试 | 25 项 | 26 项（新增低分重做检查） |
+| 构建产物 | `dist/unipus-study-companion-2.14.0.zip` | `dist/unipus-study-companion-2.15.0.zip` |
+
+### 实测数据（2026-12-23）
+
+- 必修 130 项，quiz 94 项，已完成 quiz 90 项，其中 13 项 `< 60`（Unit1 5 项、Unit3 1 项、Unit5 5 项、Unit6 2 项），均正确标记 `needsRedo`。
+- `loadInventory` 首轮取分耗时约 3473ms，缓存 90 条；单任务取分测试 5 个 id 约 636ms。
+
+### 文件变更
+
+- 改写：`lib/player.mjs`（`REDO_SCORE_THRESHOLD`、`fetchModuleScores`、`loadInventory`/`refreshTaskProgress` 分数与 `needsRedo`、`scoreCache`）
+- 改写：`lib/companion.js`（`publicTask` 分数字段、`counts.requiredRedo`、`pendingRequired` 包含 `needsRedo`、`verifyTaskOutcome` 返回 `redo-needed`、每轮重置重做队列、`autoRedoNeeded` 日志）
+- 改写：`client.js`（`redoTag`/`log.autoRedoNeeded` 文案、`ucp-tagRedo` 样式、待办包含低分项、摘要“需重做 · N”、任务/结果行低分标签）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#8）
+
+### 测试结果
+
+- `node --check`（`lib/player.mjs`、`lib/companion.js`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（26 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（212 键中英文一致）
+
+## 2.14.0 — 2026-12-22
+
+**主题**：优化 DSH 中插件面板的视觉与交互层次。
+
+### 与 2.13.0 的对照
+
+| 项目 | 2.13.0 | 2.14.0 |
+|---|---|---|
+| 顶部插件栏 | 普通边框条 | 渐变高亮背景、图标底纹、状态圆点 chip、悬浮阴影反馈 |
+| 必修进度卡 | 标题 + 剩余数量 + 普通进度条 | 增加完成百分比胶囊标签、渐变进度条、品牌色描边与浅渐变背景 |
+| 自动学习卡片 | 纯文本状态 | 状态圆点（运行时脉冲动画）、状态条、结果行卡片化、说明左侧强调线 |
+| 任务列表 | 普通行 | 单元标题带分隔线；任务行圆角卡片 + 悬浮高亮；题型标签弱化，单元/状态标签更清晰 |
+| 日志区 | 无限高度 | 限高 156px 内部滚动，行间分隔，时间弱化 |
+| 面板容器 | 常规内边距/滚动条 | 16px 圆角、分层背景、阴影、自定义滚动条，移动端自适应 |
+| 文案字典 | 210 键 | 不变（210 键中英文一致），纯样式与结构增强 |
+
+### 文件变更
+
+- 改写：`client.js`（追加界面主题覆盖样式、进度百分比、自动学习状态点、题型标签类）
+- 更新：`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node --check unipus-study-companion/client.js`：通过
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（210 键中英文一致）
+- `node unipus-study-companion/tests/unit.mjs`：通过（25 项）
+
+## 2.13.0 — 2026-12-22
+
+**主题**：修复一直卡在“程序正在初始化，请耐心等待”。
+
+### 根因
+
+- 选择课程时 `enterTutorial` 打开的是无 hash 的播放器入口 URL；该 URL 在平台侧可能初始化失败并显示“程序正在初始化，请耐心等待 / ! undefined 我知道了”，页面一直不进入课程内容。
+- 2.12.0 为避免做题注入时过早 reload 导致跳回 Unit 1，去掉了每次导航后的主动 reload；同时 `waitPlayerReady` 只判断 `isPlayer`（域名正确）和文本长度，会把“程序正在初始化”的页面误判为就绪，因此不再触发兜底 reload，表现为一直卡在初始化。
+
+### 与 2.12.0 的对照
+
+| 项目 | 2.12.0 | 2.13.0 |
+|---|---|---|
+| 初始化状态识别 | 不识别“程序正在初始化” | 快照新增 `initializing` 标志；`waitPlayerReady` 拒绝初始化中的快照 |
+| 卡住恢复 | 初始化页被当成就绪，不重载 | 目标 hash 稳定后若仍 `initializing`，先 reload 目标 URL 再等待；仍失败抛 `E_PLAYER_INIT_STUCK` |
+| 选择课程后的窗口 | 停在无 hash 的入口页，可能一直初始化 | 读取任务清单后直接打开第一个未完成必修任务（无未完成则第一个任务） |
+| 页面库版本 | `version = 9` | 升为 `10` |
+| 测试 | 24 项 | 25 项（新增初始化卡住检测与恢复检查） |
+| 构建产物 | `dist/unipus-study-companion-2.12.0.zip` | `dist/unipus-study-companion-2.13.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（快照 `initializing`、页面库版本 10）
+- 改写：`lib/player.mjs`（`waitPlayerReady` 过滤初始化页、`gotoLeaf` 初始化卡住时 reload 恢复、`enterTutorial` 打开首个未完成任务）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#7）
+
+### 测试结果
+
+- 真实复现：无 hash 入口页显示“程序正在初始化，请耐心等待 ! undefined 我知道了”；修复后 `gotoLeaf` 自动 reload 目标题页，hash 保持目标，识别 6 个填空，`initializing=false`
+- `node unipus-study-companion/tests/unit.mjs`：通过（25 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 210，中英文一致）
+
+## 2.12.0 — 2026-12-22
+
+**主题**：定位并修复“做题注入/切到下一题时网页重定向到 Unit 1 第一个视频”的根因。
+
+### 根因与证据
+
+- 复现路径：打开 Unit 3 题库页 → 等待/关闭“我知道了” → 导航到 Unit 5 填空题；旧 `gotoLeaf` 在 `Page.navigate` 后仅等 900ms 就 `Page.reload`。
+- 对照实验（同一账号、同一页面，各 2 次）：
+  - `navigate` 后 900ms 立刻 reload：**2/2 被平台重置到 Unit 1 > Setting the scene**（`7add491b3002be3/7c489d3e90051ba/7c489d4c300ca2c/7c489d53b00ca2c`）；
+  - `navigate` 后不 reload：**2/2 保持目标 Unit 5 页面**；
+  - `navigate` 后等 3000ms 再 reload：**2/2 保持目标页面**。
+- 结论：平台 SPA 在 hash 路由切换尚未完成时被强制 reload，会回退到课程默认首个视频（Unit 1 第一个视频）。做题注入时 `openLeafWithCdp` 会重新打开当前题页，同样触发这个竞态。
+
+### 与 2.11.0 的对照
+
+| 项目 | 2.11.0 | 2.12.0 |
+|---|---|---|
+| 导航等待 | `Page.navigate` 900ms 后立即 `Page.reload` | 先等 SPA 路由切换稳定（约 2.5s），再 `waitPlayerReady`；不主动 reload |
+| reload 条件 | 每次导航都 reload | 仅在页面未就绪或 hash 不匹配、且路由已稳定后才 reload 兜底 |
+| 同题重开（做题注入） | 同 URL + 立即 reload，触发重置 | 不 reload，直接复用当前题页/等待 SPA 切换 |
+| 实测验证 | 复现 2/2 跳回 Unit 1 视频 | 修复后同场景 3/3 保持 Unit 5 目标页，`isPlayer=true`、识别 6 个填空 |
+| 测试 | 23 项 | 24 项（新增 gotoLeaf 禁止 900ms 立即 reload 检查） |
+| 构建产物 | `dist/unipus-study-companion-2.11.0.zip` | `dist/unipus-study-companion-2.12.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/player.mjs`（`gotoLeaf` 路由等待与延迟兜底 reload）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#6）
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（24 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 210，中英文一致）
+- 真实页面复现修复：同场景 3/3 通过
+
+## 2.11.0 — 2026-12-22
+
+**主题**：排查并修复会错误跳回 Unit 1 第一个视频的情况。
+
+### 排查结果
+
+- 检查当前课程全部 130 个必修任务的 path：均为 4 段合法 ID，无空段/重复段/异常字符。
+- 实测 Unit 3/5/6 的阅读、视频、选词填空、翻译、单选、排序等代表任务路由：直接导航与 `navigate + reload` 后 hash 均保持目标路径，平台不会稳定重定向。
+- 发现当前学习标签页实际停在 `Unit 1 > Setting the scene`（Unit 1 第一个视频）；说明平台在个别时机/路由竞争下会把深链重置到默认首个视频，而旧代码没有校验，会直接把该视频当作目标任务播放，导致反复回到第一个视频。
+
+### 与 2.10.0 的对照
+
+| 项目 | 2.10.0 | 2.11.0 |
+|---|---|---|
+| 导航后校验 | 不检查实际 hash，跳到哪就处理哪 | `openLeafWithCdp` 校验 `location.hash` 尾段是否等于 `task.path`；不匹配重试一次，仍不匹配抛 `E_TASK_REDIRECTED` 并跳过，不误播 |
+| 重载前保护 | `Page.navigate` 900ms 后直接 reload | reload 前先检查 hash，被页面路由同步覆盖时重新导航到目标 URL |
+| 播放中校验 | 不检查页面是否跳走 | `watchMedia` 每 500ms 比对 `mediaCmd.leafPath` 与 `expectedPath`，跳走立即返回 `task-redirected`，记录 `E_TASK_REDIRECTED` |
+| 阅读中校验 | 不检查页面是否跳走 | `dwellReading` 每 500ms 比对 `leafPath`，跳走返回 `redirected` 并报错 |
+| 已完成任务 | 直接打开并播放 | 打开前先 `refreshTaskProgress` 刷新单个任务，已完成则直接记完成并跳过，避免重播旧视频 |
+| 弹窗按钮 | 只匹配“我知道了” | 扩展匹配“知道了 / 我明白了 / 明白 / Got it / I see” |
+| 页面库版本 | `version = 7` | 升为 `9`（新增 `leafPath()` 并在 `mediaCmd` 返回） |
+| 测试 | 22 项 | 23 项（新增错误跳转防护检查） |
+| 构建产物 | `dist/unipus-study-companion-2.10.0.zip` | `dist/unipus-study-companion-2.11.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（`noticeButton()` 扩展、`leafPath()`、`mediaCmd` 返回 `leafPath`、页面库版本 9）
+- 改写：`lib/player.mjs`（`gotoLeaf` reload 前 hash 校验、`openLeafWithCdp` 目标校验与重试、`watchMedia`/`dwellReading` 路径校验）
+- 改写：`lib/companion.js`（打开任务前刷新单任务进度、`E_TASK_REDIRECTED` 处理）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#5）
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（23 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 210，中英文一致）
+- `node --check`：页面库、player、companion 通过
+
+## 2.10.0 — 2026-12-22
+
+**主题**：视频播放优先快进到最后约 3 秒；无法快进时回退到倍速播放。
+
+### 与 2.9.0 的对照
+
+| 项目 | 2.9.0 | 2.10.0 |
+|---|---|---|
+| 视频播放策略 | 全程按配置倍速（默认 2x）播放 | 时长 > 4 秒且未接近结尾时，先把 `currentTime` 设为 `duration - 3`，再播放最后约 3 秒 |
+| 快进失败回退 | 无 | `seekable` 不包含目标、设置 `currentTime` 抛错、时长未知或 ≤4 秒时，保持原有 `playbackRate` 倍速播放 |
+| 弹窗与恢复 | 每 500ms 处理“我知道了”并恢复播放 | 保留，且快进后重置暂停计时与进度时间，避免误判卡住 |
+| 页面库版本 | `version = 6` | 升为 `7`，新增 `mediaCmd('seekNearEnd', 3, idx)` |
+| 测试 | 21 项 | 22 项（新增快进与倍速回退检查） |
+| 构建产物 | `dist/unipus-study-companion-2.9.0.zip` | `dist/unipus-study-companion-2.10.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（`mediaCmd` 新增 `seekNearEnd` 动作、`seekable` 检查、页面库版本 7）
+- 改写：`lib/player.mjs`（`watchMedia` 首次拿到有效时长后快进到 `duration - 3`，失败回退倍速）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（22 项）
+- `node --check`：页面库与 player 通过
+
+## 2.9.0 — 2026-12-22
+
+**主题**：修复“我知道了”弹窗未关闭时直接进入 Unit 1 第一个视频导致反复播放/暂停循环的问题。
+
+### 与 2.8.0 的对照
+
+| 项目 | 2.8.0 | 2.9.0 |
+|---|---|---|
+| 页面加载弹窗 | `waitPlayerReady` 后立刻尝试关闭，弹窗稍晚出现时会漏掉 | 内容就绪后额外等待 1.2 秒，再最多 4 轮关闭“我知道了”；若快照仍显示弹窗再补关一次 |
+| 播放中弹窗 | `watchMedia` 不检测弹窗，弹窗暂停视频后每 500ms 调 `play()`，形成反复播放/暂停 | 页面库 `mediaCmd` 每次返回当前可见的 `notice` 目标；`watchMedia` 每 500ms 检查到弹窗先点“我知道了”，再恢复播放；持续 15 秒无法关闭则返回 `notice-blocked` 并跳过 |
+| 阅读/提交 | 阅读驻留与提交前不处理弹窗 | `dwellReading` 每 500ms 检查并关闭弹窗；`submitCurrent` 提交前若检测到弹窗先关闭 |
+| 页面库版本 | `version = 5` | 升为 `6`，已打开标签页自动重新注入 |
+| 测试 | 20 项 | 21 项（新增延迟弹窗处理检查） |
+| 构建产物 | `dist/unipus-study-companion-2.8.0.zip` | `dist/unipus-study-companion-2.9.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（`mediaCmd` 返回 `notice`、页面库版本 6）
+- 改写：`lib/player.mjs`（`gotoLeaf` 延迟弹窗重试、`watchMedia` 播放中关闭弹窗与 `notice-blocked`、`dwellReading`/`submitCurrent` 弹窗处理）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#4）
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（21 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 210，中英文一致）
+- `node --check`：页面库与 player 通过
+
+## 2.8.0 — 2026-12-22
+
+**主题**：提交测试/作业后读取页面分数并显示（能显示就显示）。
+
+### 与 2.7.0 的对照
+
+| 项目 | 2.7.0 | 2.8.0 |
+|---|---|---|
+| 页面快照 | 只读取题干、选项、输入框与进度 | 新增 `result`：从 `.course-page-tip-score` / `.course-page-tip-time` 读取 `score`（如“提交平均分：100”）、`scoreText`、`submittedAtText`；兼容“得分/分数/成绩/Score”等文案 |
+| 提交后等待 | 等待固定时间后取快照 | 若首次快照没取到分数，额外再等 1.5s 重试一次，尽量拿到分数横幅 |
+| 任务结果 | `progress` 只有 `pass/pass2/duration` | `verifyTaskOutcome` 把页面分数写入 `progress.score`（优先页面分数，其次进度接口的 `score/score2`），并保留 `scoreText/submittedAtText` |
+| 面板显示 | 本轮结果只显示任务名与状态标签 | 有分数时追加“得分 N”绿色标签，无分数不显示 |
+| DSH 工具返回 | `pass/pass2` | 有分数时追加“，得分 N” |
+| 页面库版本 | `version = 4` | 升为 `5`，已打开标签页会自动重新注入 |
+| 测试 | 19 项 / 209 键 | 20 项 / 210 键（新增 `scoreTag` 与分数提取/透传检查） |
+| 真实页面验证 | — | 在已提交的 Task 1 页面验证 `snapshot.result = { score: 100, scoreText: "提交平均分：100", submittedAtText: "11-10 15:57:52" }` |
+| 构建产物 | `dist/unipus-study-companion-2.7.0.zip` | `dist/unipus-study-companion-2.8.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（`pageResult()`、快照 `result` 字段、页面库版本 5）
+- 改写：`lib/player.mjs`（`submitCurrent` 分数横幅等待重试）
+- 改写：`lib/companion.js`（`verifyTaskOutcome` 透传分数、`submittedScore`）
+- 更新：`lib/dsh-tool.mjs`（工具消息返回得分）、`client.js`（`scoreTag` 与结果行显示）、`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（20 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 210，中英文一致）
+- `node --check`：修改的页面库、player、companion、dsh-tool、client 均通过
+- 真实页面：已提交练习页提取到分数 100 与提交时间 11-10 15:57:52
+
+## 2.7.0 — 2026-12-22
+
+**主题**：排除平台隐藏的“词汇学练”模块（`vocabulary-learn-practice`），使 Unit 1 等单元在面板中的完成状态与 U校园单元目录显示一致。
+
+### 与 2.6.0 的对照
+
+| 项目 | 2.6.0 | 2.7.0 |
+|---|---|---|
+| 必修清单 | 只要进度接口 `strategies.required=true` 就纳入，包含任务树中“词汇学练”下的 32 个 `vocabulary-learn-practice` 任务 | 在 `flattenTaskTree` 中排除 `base=vocabulary-learn-practice` 及祖先名为“词汇学练 / Vocabulary practice”的叶子 |
+| Unit 1 显示 | 41 个必修，35 已完成、6 个“词汇学练”未完成（iExplore 1-3/1-4、2-1..2-4），面板显示 Unit 1 未完成 | 33 个必修，33 已完成、0 待完成，Unit 1 不再出现在待完成列表 |
+| 原因说明 | 平台资源详情页不显示“词汇学练”，但后端 `requiredTask` 仍包含这些任务，导致插件按后端进度列出 6 个用户看不到的“未完成必修” | 以平台单元目录实际展示的必修内容为准，过滤独立隐藏模块 |
+| 测试 | 18 项 | 19 项（新增隐藏词汇学练模块排除测试） |
+| 构建产物 | `dist/unipus-study-companion-2.6.0.zip` | `dist/unipus-study-companion-2.7.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/player.mjs`（`flattenTaskTree` 过滤 `vocabulary-learn-practice` / “词汇学练”）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#3）
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（19 项）
+- 真实进度核验：Unit 1 必修由 41 变为 33，33 个全部已完成、待完成 0；其余单元同步排除隐藏词汇学练任务
+
+## 2.6.0 — 2026-12-22
+
+**主题**：修复面板显示全部必修内容而不是仅未完成必修项的问题；彻底移除已完成列表渲染，并加强完成状态兜底过滤。
+
+### 与 2.5.0 的对照
+
+| 项目 | 2.5.0 | 2.6.0 |
+|---|---|---|
+| 待完成列表 | `pending = required && !task.complete`；已完成项放在可展开的“已完成必修”折叠区 | `pending = required && !isTaskComplete(task)`，仅渲染未完成必修；已完成项不再出现在面板列表 |
+| 完成判定 | 依赖 Host 序列化的 `complete` 字段 | 客户端增加兜底：`complete === true || pass > 0 || pass2 > 0`；Host `publicTask` 增加 `pass/pass2` 字段 |
+| 已完成区 | 保留折叠区，展开后显示全部已完成必修 | 删除已完成折叠区与相关渲染/CSS，避免被误认为“显示全部必修” |
+| 真实进度核验 | — | 真实课程进度：162 个必修，52 个已完成（`pass=1`），110 个未完成；当前代码应只展示 110 项 |
+| 运行环境提示 | — | 检查到 DSH NEXT 进程自 2026-12-21 21:35 启动后未重启，Host/Client 仍加载旧插件代码；需完整重启 DSH NEXT 后新版本才生效 |
+| 测试 | 17 项 | 18 项（新增面板仅显示未完成必修与移除已完成区检查） |
+| 构建产物 | `dist/unipus-study-companion-2.5.0.zip` | `dist/unipus-study-companion-2.6.0.zip` |
+
+### 文件变更
+
+- 改写：`client.js`（`isTaskComplete` 兜底过滤、移除已完成折叠区及 `showDone` 状态）
+- 改写：`lib/companion.js`（`publicTask` 输出 `pass/pass2`）
+- 更新：`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`、`doc/mistake.md`（#2）
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（18 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 209，中英文一致）
+- 真实进度接口核验：162 必修 / 52 已完成 / 110 待完成，`flattenTaskTree` 的 `complete` 判定与平台 `pass/pass2` 一致
+
+## 2.5.0 — 2026-12-22
+
+**主题**：针对摘要/图示填空（`fillblank-scoop`）、选词填空（`material-banked-cloze`）、简答/改写（`short_answer`）四类截图题型优化题目提取与 AI 提示；必修内容显示单元标签；核验四类必修任务点检测无误判。
+
+### 与 2.4.0 的对照
+
+| 项目 | 2.4.0 | 2.5.0 |
+|---|---|---|
+| 摘要/图示填空（`fillblank-scoop`） | 同段多个空共享同一题干（多个空替换为 `[blank]`），AI 难以区分目标空；正文混入“笔记确定取消删除”等界面文字 | 每个空在题干中标记目标位置 `[blank#N]`，其余空为 `[blank]`；清理笔记工具条、`.question-number`、`.option-wrapper`、`.placeholder`、`textarea` 等噪声；8 空摘要题与 8 空图示题均可逐空区分 |
+| 选词填空（`material-banked-cloze`） | 词库未单独提取，正文中词库词重复出现；AI 需自行从重复文本中猜词库 | 新增 `wordBank` 提取（`complex/drift/eventual/lack/stable/transition/unique`），DSH 消息增加 `[词库]` 与“选词填空（注意变形）”说明，外部 AI payload 增加 `wordBank`；正文去除词库重复与已填内容 |
+| 简答/改写（`short_answer`） | 题干末尾带 `[blank]`，未告知改写要求；`maxLength` 读取不到（1000 字上限在 `data-count`） | 题干直接取 `.question-inputbox-header`；从 `data-count="0/1000"` 读取 `maxLength=1000`；DSH 消息标明“简答题/改写（完整句子）”，要求直接给完整改写句、不加题号/解释；外部 AI 规则同步补充 |
+| 题目要求/方向 | 未单独传递 | 快照新增 `directions`，DSH 消息新增 `[题目要求]`，外部 AI payload 新增 `directions` |
+| 必修内容单元标签 | 仅待完成列表有单元分组标题 | 任务树展平生成 `unitNumber/unitLabel`（如 `Unit 1`）；待完成列表、已完成列表每项显示单元标签，当前任务、本轮结果与练习卡片标题也带单元；单元标题悬停显示完整名称 |
+| 页面库版本 | `__DSH_UNIPUS__.version = 3` | 升为 `4`，重新注入可覆盖已打开标签页的旧页面库 |
+| 测试 | 15 项 | 17 项（新增单元标签测试与四类题型提示/词库/定向空/字数上限测试） |
+| 真实页面核验 | 下拉题验证 | 在真实页面核验四类必修点：均分类为 `quiz`（非手动/非错误），空白数分别为 8 / 7 / 6 / 8，词库 7 词、简答 `maxLength=1000`，`fillBlank` 均成功写入（测试值已清空恢复） |
+| 构建产物 | `dist/unipus-study-companion-2.4.0.zip` | `dist/unipus-study-companion-2.5.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（定向空标记 `[blank#N]`、`getWordBank`、`directions`、textarea 题干与字数上限、正文清理、页面库版本 4）
+- 改写：`lib/player.mjs`（`flattenTaskTree` 生成 `unitNumber/unitLabel`，快照公开 `wordBank/directions/blank.number`）
+- 更新：`lib/dsh-tool.mjs`（选词填空/简答改写/翻译分类提示、`[词库]`、`[题目要求]`、单元行）、`lib/ai.mjs`（`wordBank/taskBase/directions`、简答/选词规则）、`lib/companion.js`（`publicTask`/结果/待作答单元信息、外部 AI 传 `base`）、`client.js`（单元标签样式与展示位置）、`tests/unit.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（17 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 209，中英文一致）
+- `node --check`：`lib/pages/player.js`、`lib/player.mjs`、`lib/dsh-tool.mjs`、`lib/ai.mjs`、`lib/companion.js`、`client.js` 语法检查通过
+- 真实页面：四类必修点均识别为 `quiz`，无检测报错；题干/词库/字数上限提取正确；`fillBlank` 对 4 类输入均生效，随后已把测试写入清空并重载确认
+
+## 2.4.0 — 2026-12-22
+
+**主题**：支持内嵌“点击选择”下拉选择题（`basic-scoop-content-dropdown`），修复此类题目 AI 无法识别与作答的问题。
+
+### 与 2.3.0 的对照
+
+| 项目 | 2.3.0 | 2.4.0 |
+|---|---|---|
+| 内嵌下拉题识别 | 只读取 `.option-wrap` 选项组与输入框；下拉题快照 `choices`/`blanks` 为空，被当成阅读/未知跳过 | 页面快照识别 `.scoop-select-wrapper` 下拉框：从隐藏测量区读取选项，提取题干（下拉位置标记为 `[select]`）、当前已选项，作为 `kind:"dropdown"` 的单选题加入 `choices` |
+| 题型分类 | 下拉题无法判定为 quiz | 下拉题归入 `choices` 后分类为 `quiz`，可进入 DSH/外部 AI 答题闭环 |
+| AI 题目消息 | 只说明选择题/填空题 | 题目消息标明“下拉选择/单选”，要求返回一个选项字母；外部 AI items 增加 `inputType:"inline-dropdown-single-choice"` |
+| 答案填入 | `applyAnswers` 仅支持点击 `.option` 与填写输入框 | 新增下拉处理：可信点击触发器展开 Ant Design 下拉菜单，按选项字母/文本匹配并点击，回读 `.user-answer-text` 与 `selected` 状态验证；已选项匹配时跳过；支持重试与失败记录 |
+| 页面库版本 | `__DSH_UNIPUS__.version = 2`（已打开的标签页不会刷新旧库） | 页面库版本升为 `3`，重新注入即可覆盖旧标签页中的页面库 |
+| 面板文案 | 208 个字典键 | 新增 `quizDropdownHint`（下拉选择/dropdown），共 209 键；题目列表显示“下拉选择”标记 |
+| 测试 | 13 项离线测试 | 15 项离线测试（新增下拉题快照/分类/元数据检查，以及 DSH 与外部 AI 题目消息格式检查） |
+| 真实页面验证 | — | 在真实下拉题页面验证：识别 6 个下拉题及选项、分类为 `quiz`、可信点击展开并选择全部 6 项且状态校验通过（未提交） |
+| 构建产物 | `dist/unipus-study-companion-2.3.0.zip` | `dist/unipus-study-companion-2.4.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（`getDropdownGroups`、`dropdownTriggerTarget`、`dropdownOptionTarget`、`dropdownState`，快照并入下拉选项，页面库版本 3）
+- 改写：`lib/player.mjs`（`publicQuizSnapshot` 保留 `kind/current/selected`、`applyAnswers` 支持下拉展开/选择/校验）
+- 更新：`lib/dsh-tool.mjs`（题目消息与工具说明支持下拉选择）、`lib/ai.mjs`（外部 AI items 标记下拉题）、`client.js`（`quizDropdownHint` 文案与下拉题标签）、`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（15 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 209，中英文一致）
+- `node --check`：`lib/pages/player.js`、`lib/player.mjs`、`lib/dsh-tool.mjs`、`lib/ai.mjs`、`client.js` 语法检查通过
+- 真实页面（Collocations 下拉题）：快照识别 6 题、`classifySnapshot` 返回 `quiz`、`applyAnswers` 填入 6 项全部 `ok:true`（未点击提交）
+
+## 2.3.0 — 2026-12-22
+
+**主题**：手机端题目自动跳过；视频暂停实时检测并恢复继续播放。
+
+### 与 2.2.0 的对照
+
+| 项目 | 2.2.0 | 2.3.0 |
+|---|---|---|
+| 手机端题目 | 页面若同时有控件会按 quiz 处理，可能尝试填入/提交 | 页面快照检测“手机端/移动端/扫码/二维码/U校园 APP”等提示与可见二维码；分类优先返回 `mobile`，自动跳过并记录 `mobile-skipped`，不点选/不提交 |
+| 视频暂停检测 | 每 1 秒检查，暂停时调用 play；持续 25 秒判卡住 | 每 0.5 秒实时检查；检测到暂停立即置前页面并恢复播放（play 被拒时静音兜底重试）；首次恢复记录 `autoMediaResumed`；持续 20 秒才判卡住 |
+| 结果/日志 | 手动题型跳过 | 新增 `mobile-skipped` 结果标签“需手机作答，已跳过”与 `autoMobileSkipped`、`autoMediaResumed` 日志及中英文文案 |
+| 测试 | 12 项 | 13 项（新增手机端分类优先、页面检测与 0.5 秒轮询/恢复回调检查） |
+| 构建产物 | `dist/unipus-study-companion-2.2.0.zip` | `dist/unipus-study-companion-2.3.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/pages/player.js`（页面 `mobileOnly`/`mobileHints`/`qrVisible` 检测、`play` 静音兜底）、`lib/player.mjs`（`classifySnapshot` 优先返回 `mobile`、`watchMedia` 0.5 秒轮询与 `onResume`）、`lib/companion.js`（`mobile-skipped` 跳过与日志、`autoMediaResumed`）
+- 更新：`client.js`、`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（13 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 208，中英文一致）
+- `node --check`：`lib/player.mjs`、`lib/pages/player.js`、`lib/companion.js`、`client.js` 语法检查通过
+
+## 2.2.0 — 2026-12-22
+
+**主题**：自动学习遇到错误或平台未标记时不再停下——自动跳过该必修点、标记错误并继续下一点，直到整轮结束。
+
+### 与 2.1.0 的对照
+
+| 项目 | 2.1.0 | 2.2.0 |
+|---|---|---|
+| 任务出错（打开失败/播放超时/卡住/AI 或填入/提交失败） | 停在 `failed`/`media-timeout` 等状态，等待人工处理 | 记入结果 `status=error`（含 code/message 详情）并 `autoSkipped`，继续下一必修点 |
+| 平台未标记完成 | 停在 `verify-needed` | 仍回读平台进度用于标记，但记入 `verify-needed` 后继续下一项 |
+| 答题提交结果 | 成功才继续，否则停住 | 成功、未标记、填入/提交失败都继续；校验类错误（答案格式/会话不符）仍保留待作答供修正 |
+| DSH 等待作答 | 无限等待 | 默认 5 分钟超时（`dshTimeoutMs` 可调），超时标记错误并跳过继续 |
+| 整轮结束状态 | `done` / `idle` | `done`（全部完成）或 `finished`（含跳过/出错），并记录 `autoRoundFinished` 汇总 |
+| 结果展示 | 标签“待核对/出错” | 标签“未标记完成，已跳过/出错，已跳过”，悬停显示错误详情 |
+| 测试 | 11 项 | 12 项（新增自动跳过/继续与汇总逻辑检查） |
+| 构建产物 | `dist/unipus-study-companion-2.1.0.zip` | `dist/unipus-study-companion-2.2.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/companion.js`（`pushResult`、`finishAutoRound`、`resumeAutoLoop`、`armDshWaitTimer`、任务错误跳过与继续逻辑）
+- 更新：`client.js`（`finished`/`error` 阶段、结果标签与错误详情悬停）、`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（12 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 204，中英文一致）
+- `node --check`：`lib/companion.js`、`client.js` 语法检查通过
+
+## 2.1.0 — 2026-12-22
+
+**主题**：接入 DSH 原生 AI 答题闭环——遇到必修练习自动把题目发到当前对话，由 DSH AI 作答并调用工具完成填入、提交与验收。
+
+### 与 2.0.0 的对照
+
+| 项目 | 2.0.0 | 2.1.0 |
+|---|---|---|
+| 必修练习答题 | 仅外部 OpenAI 兼容 AI 或面板手动填写答案 JSON | **默认**把题目发到当前 DSH 对话，由 DSH AI 作答并调用 `unipus_answer_quiz` 工具提交；外部 AI 与面板手动填写保留为优先/兜底 |
+| Host 依赖 | 仅 `webServer` | 新增嵌套 `ctx.inject(['tools', 'sessionController'])`：注册 Agent 工具、绑定当前 `sessionId`、调用 `sessionController.prompt` 注入题目消息 |
+| 会话绑定 | 无 | 面板把 session 作用域注入的 `sessionId` 随操作传给 Host；工具调用校验来源会话 |
+| 工具 | 无 | `unipus_answer_quiz`（参数 `answers`，返回 `{ok,status,message}`；执行时复用同一份页面快照完成点选/填空/提交/进度验收） |
+| 面板状态 | 自动学习、等待答案 | 新增 `dsh-waiting` 阶段与状态轮询、DSH 接入提示、已发给 DSH 的题目提示；等待时可停止或手动填写兜底 |
+| 并发保护 | 无 | `quizBusy` 互斥，避免面板与工具同时提交；答案输入兼容对象/JSON 字符串/`{answers:{...}}` |
+| 测试 | 8 项离线测试 | 11 项离线测试（新增 DSH 题目消息、工具契约、无裸 `@deepseek-ai` 导入检查）+ 假 Host 上下文的 `apply` 冒烟 |
+| 构建产物 | `dist/unipus-study-companion-2.0.0.zip` | `dist/unipus-study-companion-2.1.0.zip` |
+
+### 文件变更
+
+- 新增：`lib/dsh-tool.mjs`（DSH 题目消息格式化 + 工具定义）
+- 改写：`index.js`（嵌套 inject 注册工具与 sessionController 桥接）、`lib/companion.js`（`askDshForQuiz`、`submitQuizAnswers`、`quizBusy`、会话校验、`dsh` 状态）、`client.js`（sessionId 传递、DSH 提示、`dsh-waiting` 阶段与轮询、答案卡片提示）、`tests/unit.mjs`、`tests/client-contract.mjs`、`README.md`、`package.json`、`locale/`
+- 记录：`doc/version.md`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（11 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 197，中英文一致）
+- `node --check`：`index.js`、`lib/companion.js`、`lib/dsh-tool.mjs`、`client.js` 语法检查通过
+- 假 Host 上下文冒烟：`apply` 注册 HTTP 桥、`unipus_answer_quiz` 工具与 DSH 桥接 effect 均成功
+- 未验证：真实 DSH 会话中的题目注入、DSH AI 调用工具及真实账号提交（需在运行中的 DSH 内用本人账号确认）
+
+## 2.0.0 — 2026-12-21
+
+**主题**：借鉴 66Union/ucampus-auto，改写为「只处理必修项」的自动学习插件（含答题）。
+
+### 与 1.0.0 的对照
+
+| 项目 | 1.0.0（只读进度面板） | 2.0.0（只处理必修的自动学习） |
+|---|---|---|
+| 定位 | 只读进度面板，不自动播放、不填写/提交答案 | 自动完成必修：播放、阅读驻留、练习填入并提交 |
+| 任务读取范围 | 读取全部叶子后按 `required=true` 统计/展示 | 展平时直接丢弃非必修叶子，`tasks` 只含必修项；不读取/不打开/不处理选修 |
+| 视频/音频 | 只读 DOM 显示播放进度 | 自动在页面内真实 2x 播放至结束/超时/卡住，再回读进度验收 |
+| 阅读页 | 手动阅读 | 自适应驻留（40–480 秒）后回读进度验收 |
+| 练习/答题 | 无 | 页面快照（选择题/填空）→ AI 或面板人工答案 → 可信鼠标点选 + 原生 setter 填空 → 提交 → 进度验收 |
+| 手动题型 | 标记 `likelyManual`，由用户手动打开 | 自动跳过并记录，不自动提交 |
+| 失败策略 | 无自动流程 | 每项只以平台 `pass/pass2` 为准；未通过停在待核对，不对同一项反复重试 |
+| 新增模块 | — | `lib/mouse.mjs`、`lib/pages/player.js`、`lib/ai.mjs`、`lib/stt.mjs`；扩展 `lib/player.mjs`、`lib/companion.js`、`client.js` |
+| 新增动作 | — | `auto/start`、`auto/stop`、`quiz/answer` |
+| 面板 | 选课、必修列表、媒体进度、日志 | 增加自动学习控制/阶段/结果、AI 状态、练习题展示与答案 JSON 输入 |
+| 可选 AI/STT | 无 | 支持 OpenAI 兼容 `ai.json`/`stt.json` 或 `DSH_UNIPUS_AI_*`/`DSH_UNIPUS_STT_*`（兼容 `UCAMPUS_*`） |
+| 隐私 | 凭据仅 Host 内存，不返回前端 | 保持一致；`publicQuizSnapshot` 不暴露媒体 URL；AI 配置只暴露是否配置与模型名 |
+| 许可声明 | 仅参考 CDP/会话/只读流程 | 更新 `THIRD_PARTY_NOTICES.md`，注明新增改写范围；仍未包含伪造官方答案检索辅助 |
+
+### 文件变更
+
+- 新增：`lib/mouse.mjs`、`lib/pages/player.js`、`lib/ai.mjs`、`lib/stt.mjs`、`doc/version.md`、`doc/mistake.md`
+- 改写：`lib/player.mjs`、`lib/companion.js`、`client.js`、`README.md`、`THIRD_PARTY_NOTICES.md`、`package.json`、`locale/zh.json`、`locale/en.json`、`tests/unit.mjs`、`tests/client-contract.mjs`
+- 构建产物：`dist/unipus-study-companion-2.0.0.zip`
+
+### 测试结果
+
+- `node unipus-study-companion/tests/unit.mjs`：通过（8 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（字典键 188，中英文一致）
+- `node --check`：`client.js`、`lib/companion.js`、`lib/player.mjs`、`lib/pages/player.js` 语法检查通过
+- `node unipus-study-companion/tests/browser-smoke.mjs`：通过（未登录识别为 `needsLogin`，`stage=sso-login`，Edge 159）
+- 未验证：真实账号登录后的自动播放/答题/提交（仓库无真实凭据）

@@ -1,0 +1,3 @@
+- insert:
+    - id: unipus-study-companion
+      name: '@local/unipus-study-companion'

@@ -1,0 +1,94 @@
+# 问题与错误记录
+
+> 按发生顺序编号；状态：已解决 / 未解决。
+
+## 索引
+
+| 编号 | 时间 | 模块 | 问题摘要 | 状态 |
+|---|---|---|---|---|
+| 1 | 2026-12-21 | `tests/unit.mjs` | 测试用例对象字面量键未加引号导致 SyntaxError | 已解决 |
+| 2 | 2026-12-22 | `client.js` / `companion.js` | 面板显示全部必修内容而非仅未完成必修项 | 已解决 |
+| 3 | 2026-12-22 | `lib/player.mjs` | Unit 1 在平台已全部完成，但面板仍显示 6 个未完成必修（词汇学练） | 已解决 |
+| 4 | 2026-12-22 | `lib/player.mjs` / `lib/pages/player.js` | “我知道了”弹窗未关闭时进入第一个视频导致反复播放/暂停循环 | 已解决 |
+| 5 | 2026-12-22 | `lib/player.mjs` / `lib/companion.js` | 个别情况下错误跳回 Unit 1 第一个视频并误播 | 已解决 |
+| 6 | 2026-12-22 | `lib/player.mjs` | 做题注入/切题时网页重定向到 Unit 1 第一个视频 | 已解决 |
+| 7 | 2026-12-22 | `lib/player.mjs` / `lib/pages/player.js` | 一直卡在“程序正在初始化，请耐心等待” | 已解决 |
+| 8 | 2026-12-23 | `lib/player.mjs` | 批量取分接口全部返回 null（instance 编码错误） | 已解决 |
+| 9 | 2026-12-23 | `lib/quiz-types.mjs` | 普通填空题被误判为摘要/句子填空 | 已解决 |
+
+## #1 测试用例对象字面量键未加引号导致 SyntaxError
+
+- **现象**：运行 `node unipus-study-companion/tests/unit.mjs` 报错：
+  `SyntaxError: Unexpected token '-'`，位置在 `assert.deepEqual(parsed.answers, { choice-1: 'B', 'blank-1': 'word' })`。
+- **原因**：JSON 键 `choice-1` 含连字符，写成对象字面量时未加引号，被解析为减法表达式。
+- **解决**：改为 `{ 'choice-1': 'B', 'blank-1': 'word' }`，重新运行 8 项离线测试全部通过。
+
+## #2 面板显示全部必修内容而非仅未完成必修项
+
+- **现象**：用户反馈面板列出全部必修内容，没有只显示未完成的必修项。
+- **原因**：
+  1. 面板此前保留“已完成必修”折叠区，展开后会显示全部已完成项，容易被误认为全部必修都列在待办里。
+  2. 客户端仅依赖 Host 的 `complete` 字段；若 DSH 进程仍缓存旧版 Host/Client 代码（检查到 DSH NEXT 自 2026-12-21 21:35 启动后未重启），可能拿到缺失或不一致的完成状态。
+- **解决**：
+  1. `client.js` 移除已完成折叠区与 `showDone` 状态，`pending` 使用 `isTaskComplete(task)` 过滤（`complete === true || pass > 0 || pass2 > 0`），只渲染未完成必修项。
+  2. `companion.js` 的 `publicTask` 增加 `pass/pass2` 输出，供客户端兜底判定。
+  3. 真实进度接口核验：162 必修 / 52 已完成 / 110 未完成，完成判定与 `pass/pass2` 一致；新增第 18 项离线测试。
+  4. 需完整重启 DSH NEXT 使 Host/Client 新代码生效。
+
+## #3 Unit 1 平台已全部完成但面板仍显示 6 个未完成必修
+
+- **现象**：U校园单元目录中 Unit 1 可见必修均为“已完成”，但面板待完成列表仍显示 Unit 1 的 `iExplore 1-3`、`iExplore 1-4`、`iExplore 2-1`~`iExplore 2-4` 共 6 项。
+- **原因**：这 6 项属于任务树中的独立“词汇学练”模块（`base=vocabulary-learn-practice`）。平台资源详情页不展示该模块，但后端进度 `strategies.required=true` 且 `pass=0/pass2=0`，`course-strategy-info` 的 `requiredTask` 也包含它们，因此插件按进度将其列为未完成必修。Unit 1 实际共 41 个此类 required 项，其中 33 个为目录中展示的必修（全部已完成）。
+- **解决**：`flattenTaskTree` 排除 `base=vocabulary-learn-practice` 以及祖先名为“词汇学练 / Vocabulary practice”的叶子；真实进度核验 Unit 1 变为 33 必修 / 33 完成 / 0 待完成。新增第 19 项离线测试。需完整重启 DSH NEXT 生效。
+
+## #4 “我知道了”弹窗未关闭导致视频反复播放/暂停循环
+
+- **现象**：出现“我知道了”弹窗时，没有点击关闭而直接进入 Unit 1 第一个视频，视频一直循环播放/暂停。
+- **原因**：
+  1. `gotoLeaf` 在页面刚就绪时检查弹窗，弹窗延迟出现时会漏掉。
+  2. `watchMedia` 播放过程中不检测弹窗；弹窗把视频暂停后，插件每 500ms 调用 `play()`，被弹窗反复拦截，形成播放/暂停循环。
+- **解决**：
+  1. `gotoLeaf` 就绪后额外等待 1.2s 并多轮关闭“我知道了”，快照仍显示弹窗时再补关。
+  2. 页面库 `mediaCmd` 返回可见的 `notice` 目标；`watchMedia` 每 500ms 检测到弹窗先点击“我知道了”再恢复播放，弹窗持续 15 秒无法关闭则返回 `notice-blocked` 并跳过任务。
+  3. `dwellReading` 与 `submitCurrent` 也加入弹窗检测。
+  4. 页面库版本升为 6，新增第 21 项离线测试；需完整重启 DSH NEXT 生效。
+
+## #5 个别情况下错误跳回 Unit 1 第一个视频并误播
+
+- **现象**：自动学习过程中，页面总会错误跳回 Unit 1 第一个视频（Setting the scene）并播放。
+- **排查**：130 个必修任务路径全部为合法 4 段 ID；实测 Unit 3/5/6 多类任务路由正常，平台只在个别路由竞争/深链重载时重置到默认首个视频。旧代码不校验实际 hash，跳到哪里就当目标任务播放，导致反复回到第一个视频；此外外部已完成但本地状态未更新的任务也可能被重新打开。
+- **解决**：
+  1. `gotoLeaf` reload 前校验 hash，被路由同步覆盖时重新导航。
+  2. `openLeafWithCdp` 校验实际 `location.hash` 尾段是否等于 `task.path`；不匹配重试一次，仍不匹配抛 `E_TASK_REDIRECTED` 并跳过。
+  3. `watchMedia`/`dwellReading` 每 500ms 校验 `leafPath`，发现跳走立即中止并报错，不误播错误视频。
+  4. 自动循环打开任务前先 `refreshTaskProgress` 刷新该任务，已完成则直接跳过。
+  5. 弹窗按钮匹配扩展到“知道了 / 我明白了 / 明白 / Got it / I see”；页面库版本升为 9，新增第 23 项离线测试；需完整重启 DSH NEXT 生效。
+
+## #6 做题注入/切题时网页重定向到 Unit 1 第一个视频
+
+- **现象**：每次做题注入答案（或从一道题切到下一题）时，网页重定向到 Unit 1 第一个视频（Setting the scene）。
+- **根因**：`gotoLeaf` 在 `Page.navigate` 改变 hash 后仅等 900ms 就调用 `Page.reload`；此时平台 SPA 的 hash 路由切换尚未完成，被强制 reload 后会回退到课程默认首个视频。做题注入时 `openLeafWithCdp` 重新打开当前题页，同 URL 导航 + 900ms 立即 reload，同样触发该竞态。
+- **证据**：对照实验各 2 次——900ms 立即 reload 2/2 跳回 Unit 1 视频；不 reload 2/2 正常；等 3000ms 再 reload 2/2 正常。
+- **解决**：`gotoLeaf` 改为导航后等待 SPA 路由稳定（约 2.5s），再用 `waitPlayerReady` 检查；不主动 reload，仅在页面未就绪或 hash 不匹配且路由稳定后才 reload 兜底。修复后同场景 3/3 保持目标页。新增第 24 项离线测试；需完整重启 DSH NEXT 生效。
+
+## #7 一直卡在“程序正在初始化，请耐心等待”
+
+- **现象**：修复 #6 后学习窗口一直停在“程序正在初始化，请耐心等待 ! undefined 我知道了”。
+- **原因**：`enterTutorial` 打开无 hash 的播放器入口 URL，平台侧可能初始化失败；2.12.0 去掉了导航后的主动 reload，而 `waitPlayerReady` 只检查域名与文本长度，把初始化页误判为已就绪，未触发兜底 reload。
+- **解决**：
+  1. 页面快照新增 `initializing`（匹配“程序正在初始化/请耐心等待”），`waitPlayerReady` 拒绝初始化中的快照。
+  2. `gotoLeaf` 在 hash 稳定后若仍 `initializing`，自动 `Page.reload` 目标 URL 恢复；仍失败抛 `E_PLAYER_INIT_STUCK`。
+  3. `enterTutorial` 读取清单后直接把学习窗口打开到第一个未完成必修任务，避免停在无 hash 入口页。
+  4. 页面库版本升为 10，新增第 25 项测试；真实复现恢复成功（6 个填空、`initializing=false`）；需完整重启 DSH NEXT 生效。
+
+## #8 批量取分接口全部返回 null（instance 编码错误）
+
+- **现象**：新增低分重做功能后，`fetchModuleScores` 对已完成 quiz 批量取分时所有任务都返回 `null`。
+- **原因**：模块接口 URL 使用 `encodeURIComponent(instance)`，把 `instanceId` 中的 `+` 编码成了 `%2B`，服务端返回 `{"success":false,"code":1,"msg":"data not exist"}`。
+- **解决**：URL 中 `instance` 保持原始拼接（仅 `leafId`/`version` 做编码）；实测 5 个任务 636ms 返回正确 `score_avg`，`loadInventory` 识别出 90 个已完成 quiz 中的 13 个低分项。
+
+## #9 普通填空题被误判为摘要/句子填空
+
+- **现象**：新增题型专属提示词后，离线测试中普通填空题（`base: 'basic-fill'`）被分类为 `summary-fill`。
+- **原因**：`classifyQuestionTypes` 把题干中出现 `[blank#N]` 一律当作摘要/句子填空的特征，但 `[blank#N]` 是插件为所有填空统一生成的定位标记，并非摘要题独有。
+- **解决**：移除 `[blank#]` 判定条件，仅依据 `base/tab/directions` 中的 `fillblank/scoop/summary/table/摘要/表格/完成句子` 等特征识别摘要填空；普通填空回归 `fill-blank`，29 项测试通过。

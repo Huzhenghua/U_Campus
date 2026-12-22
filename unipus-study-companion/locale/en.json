@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "U Campus study companion",
+    "description": "Required-only study companion: it reads only required items and platform progress and never reads or touches optional content. It can auto-play required video/audio at 2x, dwell on required readings, and on required exercises sends the questions into the current DSH conversation so the DSH AI answers and calls the submit tool to fill, submit, and verify progress (falling back to manual panel answers when DSH/AI is unavailable), with a notice when all required items are complete. Sign-in and captchas are still completed by you in the dedicated Edge window."
+  }
+}
