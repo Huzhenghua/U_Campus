@@ -1,0 +1,397 @@
+package com.ucampus.companion.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.ucampus.companion.core.CompanionState
+import com.ucampus.companion.core.CourseItem
+import com.ucampus.companion.core.TaskItem
+
+@Composable
+fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
+  LazyColumn(
+    modifier = Modifier.fillMaxWidth(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    item { StatusCard(state) }
+    item { LoginCard(state, vm) }
+    item { CourseCard(state, vm) }
+    item { AutoCard(state, vm) }
+    item { TaskQueueCard(state, vm) }
+    state.pendingQuiz?.let { quiz ->
+      item { TakeOverCard(state, quiz.title, quiz.message, vm) }
+    }
+    item { AiCard(state, vm) }
+    item { ScopeCard() }
+  }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+      content()
+    }
+  }
+}
+
+@Composable
+private fun StatusRow(label: String, value: String) {
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(value, style = MaterialTheme.typography.bodyMedium)
+  }
+}
+
+@Composable
+private fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+  Box(
+    modifier
+      .fillMaxWidth()
+      .height(6.dp)
+      .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
+  ) {
+    if (fraction > 0f) {
+      Box(
+        Modifier
+          .fillMaxWidth(fraction.coerceIn(0f, 1f))
+          .height(6.dp)
+          .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
+      )
+    }
+  }
+}
+
+@Composable
+private fun StatusCard(state: CompanionState) {
+  SectionCard("运行状态") {
+    StatusRow("登录", if (state.loggedIn) state.userName.ifBlank { "已登录" } else "未登录")
+    StatusRow("学校", state.userSchool.ifBlank { "—" })
+    StatusRow("必修进度", "${state.requiredDone}/${state.requiredTotal}")
+    StatusRow(
+      "AI 答题",
+      if (state.aiConfig.configured) "${state.aiConfig.model} @ ${state.aiConfig.baseUrlOrigin}" else "未配置",
+    )
+  }
+}
+
+@Composable
+private fun LoginCard(state: CompanionState, vm: CompanionViewModel) {
+  SectionCard("登录") {
+    Text(
+      if (state.loggedIn) "已登录。可到「学习」页浏览课程，或直接开始自动学习。"
+      else "点「打开登录窗口」会跳到「学习」页并在其中加载 U校园，完成 SSO 登录后回到这里点「我已登录」。",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(onClick = vm::openLogin) { Text("打开登录窗口") }
+      OutlinedButton(onClick = vm::checkLogin) { Text("我已登录，检查状态") }
+    }
+  }
+}
+
+@Composable
+private fun CourseCard(state: CompanionState, vm: CompanionViewModel) {
+  SectionCard("课程") {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = vm::refreshCourses) { Text("刷新课程") }
+      OutlinedButton(onClick = vm::openCourseManagement) { Text("打开课程页") }
+    }
+    if (state.courses.isEmpty()) {
+      Text(
+        "还没有课程数据，登录后点「刷新课程」。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+  if (state.courses.isNotEmpty()) {
+    LazyColumn(
+      modifier = Modifier.fillMaxWidth().height(courseListHeight(state.courses.size)),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      items(state.courses, key = { it.id }) { course ->
+        CourseRow(course, selected = course.id == state.selectedCourseId, onSelect = { vm.selectCourse(course.id) })
+      }
+    }
+  }
+}
+
+private fun courseListHeight(count: Int) = (count.coerceAtMost(5) * 56 + 4).dp
+
+@Composable
+private fun CourseRow(course: CourseItem, selected: Boolean, onSelect: () -> Unit) {
+  Card(
+    modifier = Modifier.fillMaxWidth().selectable(selected = selected, onClick = onSelect),
+    colors = CardDefaults.cardColors(
+      containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+    ),
+  ) {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        course.name.ifBlank { course.id },
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.weight(1f),
+      )
+      Text(course.progressText, style = MaterialTheme.typography.labelLarge)
+    }
+  }
+}
+
+@Composable
+private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
+  val auto = state.auto
+  SectionCard("自动学习") {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(onClick = { vm.startAuto() }, enabled = !auto.running) { Text("开始自动学习") }
+      OutlinedButton(onClick = vm::stopAuto, enabled = auto.running) { Text("停止") }
+      OutlinedButton(onClick = vm::refreshTasks) { Text("刷新进度") }
+      OutlinedButton(onClick = vm::openStatusScreen) { Text("查看进度") }
+    }
+    if (auto.startedAt > 0L) {
+      val label = PHASE_LABEL[auto.phase] ?: auto.phase
+      Text(
+        "$label · 剩余 ${auto.totalPending} 项 · 已完成 ${auto.totalDone} 项" +
+          if (auto.answeredCount > 0) " · 已作答 ${auto.answeredCount} 题" else "",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (auto.running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (auto.taskName.isNotBlank()) {
+        Text(
+          "当前：${auto.taskName}" + if (auto.detail.isNotBlank()) "（${auto.detail}）" else "",
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 2,
+        )
+      }
+      if (auto.mediaDuration > 0) {
+        ProgressBar((auto.mediaCurrent / auto.mediaDuration).toFloat())
+        Text(
+          "播放 ${fmtTime(auto.mediaCurrent)} / ${fmtTime(auto.mediaDuration)} @${auto.rate}x",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (auto.running) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+          Text("运行中，可在「学习」页观察进度", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+    } else {
+      Text(
+        "选择课程后点「开始自动学习」：按必修队列逐项打开，视频自动播放并在末尾随机快进，" +
+          "练习由 AI 作答（未配置则弹出手动接管）。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+private val PHASE_LABEL = mapOf(
+  "idle" to "空闲",
+  "starting" to "启动中",
+  "opening" to "打开任务",
+  "watching" to "播放中",
+  "reading" to "阅读/词汇",
+  "solving" to "AI 作答中",
+  "needs-answer" to "等待作答",
+  "stopped" to "已停止",
+  "finished" to "本轮结束",
+  "done" to "全部完成",
+  "failed" to "失败",
+)
+
+private fun fmtTime(sec: Double): String {
+  val total = sec.toInt().coerceAtLeast(0)
+  return "%02d:%02d".format(total / 60, total % 60)
+}
+
+@Composable
+private fun TaskQueueCard(state: CompanionState, vm: CompanionViewModel) {
+  if (state.tasks.isEmpty()) return
+  SectionCard("必修任务队列（${state.requiredDone}/${state.requiredTotal}）") {
+    ProgressBar(if (state.requiredTotal == 0) 0f else state.requiredDone.toFloat() / state.requiredTotal)
+    LazyColumn(
+      modifier = Modifier.fillMaxWidth().height(taskListHeight(state.tasks.size)),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      items(state.tasks, key = { it.id }) { task -> TaskRow(task, state.auto.taskId == task.id, vm) }
+    }
+  }
+}
+
+private fun taskListHeight(count: Int) = (count.coerceAtMost(6) * 52 + 4).dp
+
+@Composable
+private fun TaskRow(task: TaskItem, active: Boolean, vm: CompanionViewModel) {
+  val chipColor = when {
+    active -> MaterialTheme.colorScheme.primary
+    task.complete -> Color(0xFF34D399)
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+  }
+  Card(
+    modifier = Modifier.fillMaxWidth().clickable { vm.openTask(task.id) },
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+  ) {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Column(Modifier.weight(1f)) {
+        Text(task.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, fontWeight = FontWeight.Medium)
+        Text(
+          "${task.unitLabel} · ${task.kindLabel}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Text(
+        when {
+          active -> "进行中"
+          task.complete -> "已完成"
+          else -> "待完成"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = chipColor,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TakeOverCard(state: CompanionState, title: String, message: String, vm: CompanionViewModel) {
+  var draft by remember(state.pendingQuiz?.taskId, state.pendingQuiz?.reason) { mutableStateOf("") }
+  SectionCard("题目接管") {
+    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    OutlinedTextField(
+      value = draft,
+      onValueChange = { draft = it },
+      modifier = Modifier.fillMaxWidth(),
+      minLines = 3,
+      maxLines = 8,
+      label = { Text("答案 JSON") },
+      placeholder = { Text("{\"answers\":{\"choice-1\":\"B\",\"blank-1\":\"word\"}}") },
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(onClick = { vm.submitManualAnswer(draft) }) { Text("填入并提交") }
+      OutlinedButton(onClick = vm::skipPendingQuiz) { Text("跳过此题") }
+    }
+    val snapshot = state.pendingQuiz?.snapshotJson.orEmpty()
+    if (snapshot.isNotBlank()) {
+      SelectionContainer {
+        Text(
+          snapshot.take(1200),
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = FontFamily.Monospace,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AiCard(state: CompanionState, vm: CompanionViewModel) {
+  val clipboard = LocalClipboardManager.current
+  SectionCard("AI 辅助作答") {
+    Text(
+      "把题目文本（含选项）粘贴到下面，AI 按统一格式返回答案 JSON，可复制后自行填入。",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+      value = state.questionDraft,
+      onValueChange = vm::updateQuestionDraft,
+      modifier = Modifier.fillMaxWidth(),
+      minLines = 3,
+      maxLines = 8,
+      label = { Text("题目内容") },
+      placeholder = { Text("例如：Choose the best answer. 1. He ___ to school yesterday. A. goes B. went ...") },
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+      Button(onClick = vm::askAi, enabled = !state.answering) { Text(if (state.answering) "作答中…" else "问 AI") }
+      if (state.answering) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+      if (state.answerJson.isNotBlank()) {
+        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(state.answerJson)) }) { Text("复制答案") }
+      }
+    }
+    if (state.answerError.isNotBlank()) {
+      Text(state.answerError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+    if (state.answerJson.isNotBlank()) {
+      SelectionContainer {
+        Text(state.answerJson, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+      }
+    }
+    if (!state.aiConfig.configured) {
+      Spacer(Modifier.height(2.dp))
+      Text(
+        "当前未配置 Provider，自动学习遇到练习会暂停等待手动接管。可到「设置」页填写 Base URL / API Key / 模型。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ScopeCard() {
+  SectionCard("本版范围") {
+    Text(
+      "已实现：登录、课程/进度读取、必修队列、视频播放监护（末尾随机快进）、阅读驻留、词汇卡翻页、" +
+        "练习 AI 作答与手动接管、提交与进度刷新。\n" +
+        "未实现：词汇学练（移动端专用接口，当前按“手机端题”跳过）、刷课时、关机。",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}

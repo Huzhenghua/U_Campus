@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- 不依赖 AppCompat：直接用平台 Material 主题，Compose 负责全部界面。 -->
+  <style name="Theme.UcampusCompanion" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:statusBarColor">#0F172A</item>
+    <item name="android:navigationBarColor">#0F172A</item>
+    <item name="android:windowBackground">#0B1120</item>
+  </style>
+</resources>

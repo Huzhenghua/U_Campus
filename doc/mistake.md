@@ -19,6 +19,135 @@
 | 11 | 2026-12-23 | `lib/companion.js` | 重复导入 `path` 导致 SyntaxError | 已解决 |
 | 12 | 2026-12-23 | `lib/player.mjs` / `lib/companion.js` | “0 分需重做”误标导致已通过任务被反复作答 | 已解决 |
 | 13 | 2026-12-23 | `lib/companion.js` / `client.js` | 更新检查失败被缓存 6 小时且无手动重试入口 | 已解决 |
+| 14 | 2026-12-23 | `Windows/electron` | Electron 客户端在 Agent 沙箱 Shell 内启动即崩溃（0xC0000005） | 已解决 |
+| 15 | 2026-12-23 | `Windows/start.cmd` | `start.cmd` 被 cmd 解析成乱码命令，报 `'?Electron' 不是内部或外部命令`、`系统找不到文件 \node_modules\...` | 已解决 |
+| 16 | 2026-12-23 | `Windows/sidecar/core/cdp.mjs` | 点「打开登录窗口」只弹出 Edge 默认新标签页，不跳转 U校园（CDP 连不上） | 已解决 |
+| 17 | 2026-12-23 | `Windows/src/app.js` | 保存 AI 密钥提示“与本地服务通信失败：Cannot set properties of null (setting 'hidden')” | 已解决 |
+| 18 | 2026-12-23 | `Android/*.gradle.kts` | Android 构建依赖解析失败：本机 `dl.google.com` 不可达、SDK 只有 platform 34 | 已解决 |
+| 19 | 2026-12-23 | `Android/app/src/test` | JVM 单测里 `org.json` 调用抛 `RuntimeException: Method ... not mocked / Stub!` | 已解决 |
+| 20 | 2026-12-23 | `Android/.../AutoLoop.kt` 等 | 移植自动学习时的 3 个 Kotlin 编译错误（构造器歧义/函数类型无默认参数/可空 receiver） | 已解决 |
+| 21 | 2026-12-23 | `Android/.../WebViewDriver.kt` / `CompanionService.kt` | 必修进度显示 0/0，账号状态与进度不同步（WebView 跨线程、Authorization 格式、Cookie 域） | 已解决 |
+| 22 | 2026-12-23 | `Android/.../WebViewDriver.kt` | 真机学习页陷入 SSO 跳转循环，读不到 `x-annotator-auth-token` → 进度仍 0/0（Android UA 走手机端分支） | 已解决 |
+
+## #22 真机学习页陷入 SSO 跳转循环，读不到 `x-annotator-auth-token`（UA 分支）
+
+**现象**：真机上登录态正常、课程列表能拉到，但 `inspectCourse` 打开 `ucontent/_explorationpc_default/pc.html` 后页面每 ~0.3s 重载一次（`pc.html → /api/auth/api/user → sso.unipus.cn/sso/login → pc.html` 循环），`/course/api/course/...` 请求根本没发出，`capturePlayerAuth` 永远拿不到 `x-annotator-auth-token`，最后 `tasksFailed`，进度仍 0/0。
+
+**排查**（在 `LogBus.add` 镜像 `android.util.Log`，tag `UcampusLog`，用 `adb logcat -s UcampusLog:*` 观察）：
+1. 页面内同步 XHR 探针：`GET /auth/api/user` 返回 200 且带当前用户信息 → WebView 对 ucontent 其实已登录，登录态没问题；
+2. `GET /course/api/course/.../default` 返回 `{"code":2,"course":"","version":0}` → 缺 `x-annotator-auth-token`；
+3. 被拦截的实际请求 URL 是 `/api/auth/api/user`（多了 `/api` 前缀），而不是探针的 `/auth/api/user`；
+4. 在 `common.js` 里定位到 URL 拼接规则：`3==getMode()&&isPhone()&&(/^\/api/.test(S)||(S="/api"+S))` —— **Android UA 被 pc.html 判定为手机平台（isPhone=true / mode=3）**，改走 `/api/auth/api/user`，该分支判定未登录并跳 SSO 登录，回到 pc.html 再次判定失败，形成死循环。
+
+**修复**（`WebViewDriver.attach`）：
+1. 将 WebView 的 `userAgentString` 中 `(Linux; Android …)` 替换为 `(Windows NT 10.0; Win64; x64)`，去掉 ` Mobile` 与 `Version/4.0 `，与 Windows 端桌面 Chrome 一致，让 pc.html 走 PC 分支；
+2. 同时 `CookieManager.setAcceptThirdPartyCookies(view, true)`，保证 SSO/CAS 跨子域跳转携带 cookie；
+3. 保留 `LogBus` → logcat 镜像（tag `UcampusLog`）方便后续真机排查。
+
+**真机验证**（`adb`）：
+- `UcampusLog: loggedIn` → `courses` → `capturePlayerAuth start keys=[Authorization, x-annotator-auth-token]` → `tasksLoaded {count=162, pending=13}`；
+- 总览「必修进度」显示 `149/162`（账号 胡振华 / 安徽工业大学），课程行同样显示 `149/162`；
+- 点「刷新进度」后日志再次 `refreshTasksCalled → capturePlayerAuth → tasksLoaded {162, 13}`，数字保持一致；
+- 「进度」页显示 已学习 149 / 未学习 5 / 需重学 8，与 149/162 对得上。
+
+**状态**：已解决
+
+---
+
+## #21 必修进度显示 0/0，账号状态与进度不同步
+
+**现象**：点击"刷新进度"后必修进度仍为 0/0；切换账号后进度仍显示上一账号的数据。
+
+**根因**：
+1. `WebViewDriver.open()` 在后台协程中直接读取 `view.url`（WebView 方法必须在主线程调用），抛出 `A WebView method was called on thread ...`，导致 `inspectCourse` 中断、`tasks` 为空 → 0/0。
+2. `CompanionService.detectUserInfo()` 给 `Authorization` 头错误加了 `Bearer ` 前缀；Windows 端 `user/info` 与课程列表接口使用 jwt 原值，导致账号态检测失败 → ssoId 为空 → 进度读不到。
+3. `CookieManager.getInstance().getCookie("https://uai.unipus.cn")` 读不到 SSO 签发在根域 `.unipus.cn` 的 jwt cookie，登录态无法从 Cookie 恢复。
+4. `capturePlayerAuth()` 仅被动等待，页面早已加载完时拦截器没捕获到带凭据的请求，拿不到 `x-annotator-auth-token`。
+5. 账号切换时未清理播放器会话缓存，旧 token 被复用读取旧账号进度。
+
+**修复**：
+1. `open()` 中 `view.url` 改为 `withContext(Dispatchers.Main) { view.url }`。
+2. `Authorization` 头改为 `stripBearer()` 取 jwt 原值；`detectUserInfo()` 优先从 CookieManager 读取 jwt（与 Windows 端 `getJwtCookie` 一致）。
+3. `COOKIE_HOST` 从 `https://uai.unipus.cn` 改为 `https://unipus.cn`。
+4. `capturePlayerAuth()` 增加 reload 兜底：被动等待超时后 reload 页面，重新拦截带凭据的请求。
+5. 账号切换时调用 `driver.clearPlayerAuth()` 清除旧会话凭据。
+
+**状态**：已解决
+
+---
+
+## #20 移植自动学习时的 3 个 Kotlin 编译错误
+
+- **现象**：`gradle :app:assembleDebug` 报
+  1. `AutoLoop.kt:88 No value passed for parameter 'p3'`（4 处）；
+  2. `Inventory.kt:189 None of the following candidates is applicable / Overload resolution ambiguity`；
+  3. `WebViewDriver.kt:94 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver`。
+- **原因**：
+  1. 函数类型的构造参数 `(String, Map, String) -> Unit` **没有默认值**，调用 `log("x", mapOf(...))` 少传 tone；把参数改名 `logSink` 并包一层带默认值的私有 `log` 后解决；
+  2. `String(node.optString(...))` 命中 `String(...)` 的多个 Java 构造器（`String(char[])` 等），Kotlin 无法消解；直接去掉 `String(...)` 包装；
+  3. `shouldInterceptRequest` 的 `request` 形参是 `WebResourceRequest?`，`request?.url` 判空后仍不能直接 `request.requestHeaders`，改为 `request?.requestHeaders.orEmpty()`。
+- **规则**：Kotlin 里不要用 `String(x)` 做“转字符串”（用 `x.toString()`）；函数类型参数一律给默认值或调用方全量传参；可空形参进入作用域后所有成员访问都要 `?.`。
+
+## #19 Android JVM 单测里 org.json 全是空桩
+
+- **现象**：`gradle :app:testDebugUnitTest` 时 `JSONObject(...)` 直接抛 `java.lang.RuntimeException: Method put in org.json.JSONObject not mocked. See http://...... for details`。
+- **原因**：JVM 单测跑的是 `android.jar` 里的 `org.json` 桩实现，所有方法体都是 `throw new RuntimeException("Stub!")`，只有在设备/模拟器上才由真实实现替换。
+- **解决**：给测试配置真实实现 `testImplementation("org.json:json:20231013")`，并保证它与 `implementation` 不冲突（只在 test scope）。
+- **验证**：`CourseParserTest` 4/4 通过。
+
+## #18 Android 构建依赖解析失败（dl.google.com 不可达 / 只有 SDK 34）
+
+- **现象**：`gradle :app:assembleDebug` 无法解析 `androidx.*`；直接用 `Invoke-WebRequest` 访问 `dl.google.com` 报 TLS 失败，`curl` 直连超时；本机 SDK 只有 `platforms/android-34` 与 `build-tools/34.0.0`，没有 35。
+- **原因**：本机网络到 Google Maven 不通（`maven.aliyun.com` 正常），而 AGP 8.7 默认 `buildToolsVersion = 35.0.0`、Compose 新版依赖要求 `compileSdk 35`，两者都需要从 Google 源下载。
+- **解决**：
+  1. `settings.gradle.kts` 的 pluginManagement 与 dependencyResolutionManagement 都优先配置阿里云镜像（google / gradle-plugin / public），官方源仅作兜底；
+  2. 显式 `compileSdk = 34` + `buildToolsVersion = "34.0.0"`，避免 AGP 触发自动下载；
+  3. Compose 选 BOM `2024.06.00`（Compose 1.6.8，minCompileSdk 34），不选 2024.09+（要求 35）；
+  4. `local.properties` 写 `sdk.dir=D:\\Android\\Sdk`。
+- **规则**：本机 Android 相关依赖一律走阿里云镜像；升级 AGP/Compose 前先确认目标 `compileSdk` 在本机已安装，否则会卡在下载。
+
+## #17 保存 AI 密钥报 `Cannot set properties of null (setting 'hidden')`
+
+- **现象**：设置页填好 Base URL / API Key / 模型后点「保存配置」，弹出
+  `与本地服务通信失败：Cannot set properties of null (setting 'hidden')`，配置状态行不刷新。
+- **原因**：`app.js` 的元素映射写成 `shutdownCancel: $('#shutdown-cancel')`，而 HTML 里的 id 是 `shutdown-cancel` **少写了 `btn-` 前缀**（实际为 `#btn-shutdown-cancel`）。`applyState()` 中 `renderHours()` 执行 `el.shutdownCancel.hidden = ...` 时元素为 `null` 而抛错。
+- **连带影响**：`renderHours()` 抛错后，同一轮 `renderLogs()`、`renderCfgStatus()` 都不再执行 → 看起来像“保存失败/状态没更新”，实际 `config/save` 已成功落盘。
+- **放大问题**：`action()` 把 `applyState()` 包在同一个 `try` 里，渲染异常被 `catch` 捕获后统一报成“与本地服务通信失败”，掩盖了真实原因。
+- **解决**：
+  1. id 修正为 `$('#btn-shutdown-cancel')`；
+  2. `action()` 的 `try` 只包 `fetch` + `json()`，`applyState()` 移出，渲染异常不再伪装成通信失败。
+- **规则**：HTML 元素 id 与 `el` 映射必须同名；新增/改名 DOM id 时同步改 `app.js`，并保证 `renderXxx` 系列互不阻断（必要时逐个 try）。
+
+## #16 登录窗口只打开 Edge 默认页、不跳转 U校园（CDP 连不上）
+
+- **现象**：客户端点「打开登录窗口」后，Edge 被成功拉起并停在默认新标签页（`edge://newtab`），没有跳到 `https://uai.unipus.cn/app/home`；界面无跳转、无登录页。
+- **定位证据**：
+  - `%APPDATA%\U校园学习助手\data\browser.json` 已写入 `port`/`tabs.A`，说明 Edge 启动与 `openTab` 都已执行到一半；
+  - 该文件里 `lastTab` 仍为 `null`，而 `openTab` 只有在 CDP 导航成功后才写 `lastTab` → 说明异常发生在 `connectCDP` 阶段（写 `tabs.A` 之后、导航之前）；
+  - 用 Electron 自带 Node 实测：`node=20.18.0 electron=31.7.7 WebSocket=undefined`。
+- **原因**：`core/cdp.mjs` 的 CDP 客户端直接用全局 `WebSocket`（文件头注释写的是 “Node >= 22”）。Electron 31 内置 Node 20.18 **没有全局 WebSocket**，因此 `new WebSocket(url)` 抛 `WebSocket is not defined`，导航代码根本没执行。该问题在真实桌面必然复现，与沙箱无关。
+- **解决**：在 `core/cdp.mjs` 内置一个最小 RFC6455 客户端 `NodeWebSocket`（`net`/`tls` 握手 + 文本帧收发 + 分片重组 + ping/pong + mask），并按 `typeof globalThis.WebSocket === 'function' ? 全局 : NodeWebSocket` 选择实现，使 sidecar 在 Node 20 上可用、在 Node 22+ 仍走原生实现。
+- **验证**：用 Electron 的 Node 20 跑临时脚本连真实 Edge（159.0.4402.72）CDP：握手成功 → `Page.navigate` 生效 → `location.href` 变为 `https://sso.unipus.cn/sso/login?service=...`（未登录的正常跳转），`result=PASS`；`npm test` 10 项全部通过。
+- **复现期间的额外坑**：`_onData` 首次实现只在握手阶段拼接 buffer，握手完成后的数据帧被丢弃，表现为 `timeout Runtime.evaluate (33000ms)`；已修正为「握手后继续 concat 再解析帧」。
+
+## #15 `start.cmd` 被解析成乱码命令
+
+- **现象**：`& "D:\...\Windows\start.cmd"` 输出
+  `'?Electron' 不是内部或外部命令`、`'T' 不是内部或外部命令`、`'IR'`、`'tart]'`，最后 `系统找不到文件 \node_modules\electron\dist\electron.exe`。
+- **原因**：脚本文件是 **UTF-8（含中文注释）+ LF 换行**。cmd.exe 在 GBK 代码页下按 GBK 解码 UTF-8 中文，多字节序列把后随 ASCII 字符吞掉，导致 `set`/`echo` 行被拆成命令执行；`%DST%` 因此从未被赋值，最终路径退化成 `\node_modules\...`。
+- **解决**：`start.cmd` 改为 **纯 ASCII 内容 + CRLF 换行（无 BOM）**，并在启动前校验 `%LOCALAPPDATA%`、`electron.exe` 是否存在，给出明确提示。
+- **规则**：Windows 批处理脚本（`.cmd`/`.bat`）在本项目内一律只用 ASCII + CRLF；需要中文提示请改用 PowerShell 脚本或让 UI 承担。
+
+## #14 Electron 客户端在 Agent 沙箱 Shell 内启动即崩溃（0xC0000005）
+
+- **现象**：`Windows/node_modules/electron/dist/electron.exe . --no-sandbox` 在 Trae Agent 命令 Shell（沙箱）中启动，主进程无任何 JS 日志即以退出码 `-1073741819`（0xC0000005 访问冲突）崩溃，GPU/renderer 子进程未创建，sidecar 未派生。
+- **原因**：Agent 沙箱限制了 Electron 的多进程模型（GPU 进程/renderer 进程派生被拦截），属运行环境限制，非代码缺陷。这与 lib/browser.mjs 注释中记录的"sandboxed hosts 中 Node 能创建子进程但 Edge 立即退出"现象一致。
+- **已解决**：分三层修复。
+  1. **ESM 主进程崩溃**：最小复现（`type:"module"` + `main.mjs`）必崩、同等 CJS 应用正常，且与路径/盘符无关（`%TEMP%`、含空格、含括号、`D:` 均复现）→ 主进程入口统一改为 CJS（[main.cjs](file:///d:/Program%20Files%20(x86)/Trae_project/U_campus/Windows/electron/main.cjs)），`package.json` 设 `"type": "commonjs"`，sidecar 仍用 ESM 由 `ELECTRON_RUN_AS_NODE` 运行。
+  2. **sidecar 路径解析 bug**：以绝对路径启动应用目录时 `app.isPackaged` 会误判为 true，导致去找 `resources\sidecar\server.mjs` 并报 `Cannot find module`；改为用 `fs.existsSync(开发态路径)` 探测，开发态优先、打包态回退 `process.resourcesPath`。
+  3. **工作区被 IDE 监听导致瞬时退出**：在 `U_campus\Windows` 内直接启动，Electron 无输出即退出；镜像到工作区外路径（`start.cmd` → `%LOCALAPPDATA%\UcampusApp`）后正常常驻。
+- **另附**：npm 安装脚本策略拦截 electron postinstall，且本环境 `@electron/get` 新版 API（`artifactName`）与 electron 33 的 install.js 不兼容——解决办法：用 npmmirror 手动下载 `electron-v33.4.11-win32-x64.zip` 解压到 `node_modules/electron/dist` 并写 `path.txt`（内容 `electron.exe`）。注意 electron 33.4.11 在本机 `--version` 即崩溃，最终选用 **31.7.7**（该版本的 Node 20.18 无全局 WebSocket，见 #16）。
+- **另附**：npm 安装脚本策略拦截 electron postinstall，且本环境 `@electron/get` 新版 API（`artifactName`）与 electron 33 的 install.js 不兼容——解决办法：用 npmmirror 手动下载 `electron-v33.4.11-win32-x64.zip` 解压到 `node_modules/electron/dist` 并写 `path.txt`（内容 `electron.exe`）。
 
 ## #1 测试用例对象字面量键未加引号导致 SyntaxError
 

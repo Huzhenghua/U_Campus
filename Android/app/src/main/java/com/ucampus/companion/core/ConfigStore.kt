@@ -1,0 +1,59 @@
+package com.ucampus.companion.core
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * 配置存储。ai.json 的内容与 Windows 端 data/ai.json 完全一致：
+ * { "baseUrl": "...", "apiKey": "...", "model": "...", "temperature": 0.1 }
+ * 读取时兼容 base_url / api_key 下划线别名，方便直接粘贴 PC 端配置。
+ */
+class ConfigStore(context: Context) {
+  private val prefs = context.getSharedPreferences("companion", Context.MODE_PRIVATE)
+
+  fun loadAi(): AiConfig {
+    val raw = prefs.getString(KEY_AI, null) ?: return AiConfig()
+    return parseAi(raw) ?: AiConfig()
+  }
+
+  fun saveAi(config: AiConfig) {
+    prefs.edit().putString(KEY_AI, toJson(config).toString()).apply()
+  }
+
+  fun exportAiJson(): String = toJson(loadAi()).toString(2)
+
+  /** 导入失败（非法 JSON）返回 null，由调用方提示。 */
+  fun importAiJson(text: String): AiConfig? {
+    val parsed = parseAi(text) ?: return null
+    saveAi(parsed)
+    return parsed
+  }
+
+  private fun toJson(config: AiConfig): JSONObject = JSONObject()
+    .put("baseUrl", config.baseUrl.trim())
+    .put("apiKey", config.apiKey.trim())
+    .put("model", config.model.trim())
+    .put("temperature", config.temperature)
+
+  private fun parseAi(text: String): AiConfig? = runCatching {
+    val json = JSONObject(text)
+    AiConfig(
+      baseUrl = pick(json, "baseUrl", "base_url"),
+      apiKey = pick(json, "apiKey", "api_key"),
+      model = json.optString("model", ""),
+      temperature = if (json.has("temperature")) json.optDouble("temperature", 0.1) else 0.1,
+    )
+  }.getOrNull()
+
+  private fun pick(json: JSONObject, vararg keys: String): String {
+    for (key in keys) {
+      val value = json.optString(key, "")
+      if (value.isNotBlank()) return value
+    }
+    return ""
+  }
+
+  private companion object {
+    const val KEY_AI = "ai_json"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "ucampus-study-companion-windows",
+  "productName": "U校园学习助手",
+  "version": "1.0.0",
+  "description": "U校园必修任务自动化 Windows 客户端：Electron UI + Node sidecar 自动化服务",
+  "main": "electron/main.cjs",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/unit.mjs"
+  },
+  "devDependencies": {
+    "electron": "31.7.7"
+  },
+  "build": {
+    "appId": "com.ucampus.study.companion",
+    "productName": "U校园学习助手",
+    "directories": {
+      "output": "../dist/windows"
+    },
+    "files": [
+      "electron/**",
+      "src/**",
+      "sidecar/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecar",
+        "to": "sidecar"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "ucampus-study-companion-windows-${version}.${ext}"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}

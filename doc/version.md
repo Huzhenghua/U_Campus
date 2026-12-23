@@ -1,5 +1,209 @@
 # 版本迭代记录
 
+## Android 客户端 1.1.1 — 2026-12-23
+
+**主题**：修复真机「必修进度 0/0、进度与账号不同步」。
+
+### 与 1.1.0 的对照
+
+| 项目 | 1.1.0 | 1.1.1 |
+|---|---|---|
+| 学习页容器 | WebView 使用默认 Android UA | 改用桌面 Chrome UA（`(Windows NT 10.0; Win64; x64)`，去掉 `Mobile`/`Version/4.0`），与 Windows 端一致 |
+| 第三方 Cookie | 未设置（默认拒绝） | `CookieManager.setAcceptThirdPartyCookies(view, true)`，SSO/CAS 跨子域跳转可带 cookie |
+| 登录态识别 | 只用 uai 域 cookie + `Bearer` 前缀 | CookieManager 多域（uai / unipus.cn / sso.unipus.cn）读取 jwt，`Authorization` 用 jwt 原值 |
+| 任务目录读取 | 依赖页面请求被动捕获 token，页面若跳 SSO 循环则 0/0 | 桌面 UA 后 pc.html 直接走 PC 分支，`/course/api/course/...` 正常发出，token 立即捕获 |
+| 播放器会话缓存 | 账号切换时不清理 | 账号切换调用 `clearPlayerAuth()` |
+| 诊断能力 | 仅 UI 日志 | `LogBus.add` 同时镜像 `android.util.Log`（tag `UcampusLog`），可用 `adb logcat -s UcampusLog:*` 观察 |
+| 版本号 | versionCode 2 / 1.1.0 | versionCode 3 / 1.1.1 |
+
+### 关键修复（对应 doc/mistake.md #21、#22）
+
+1. `WebViewDriver.open()` 中 `view.url` 读取切主线程（`withContext(Dispatchers.Main)`）；
+2. `WebViewDriver.attach()` 设置桌面 UA + 允许第三方 Cookie；
+3. `CompanionService.detectUserInfo()` 多域读取 jwt cookie，`Authorization` 使用 jwt 原值（`stripBearer`）；
+4. `capturePlayerAuth()` 增加 reload 兜底；账号切换时 `clearPlayerAuth()`；
+5. `refreshTasks()` 先重新检测登录态并检测账号切换，切换时清空旧账号课程/任务。
+
+### 真机验证（vivo 2605EPN8EC，Android，`adb`）
+
+- 启动 → 打开登录窗口 → 点「检查」→ 日志依次出现 `loggedIn`、`tasksLoaded {count=162, pending=13}`；
+- 总览「必修进度」显示 **149/162**，账号 胡振华 / 安徽工业大学；课程行同步显示 `149/162`；
+- 点击「刷新进度」→ `refreshTasksCalled → capturePlayerAuth keys=[Authorization, x-annotator-auth-token] → tasksLoaded {162, 13}`，数字一致；
+- 「进度」页：已学习 149 / 未学习 5 / 需重学 8，与 149/162 对账一致。
+
+### 已知限制（延续 1.1.0）
+
+- 词汇学练（`vocab-practice`）仍按手机端题处理（自动进入翻卡，不提交答案）；
+- 练习页排序题/无 id 下拉组走手动接管；
+- 自动学习需保持 App 在前台。
+
+## Android 客户端 1.1.0 — 2026-12-23
+
+**主题**：UI 优化 + 「打开登录窗口」改为跳转学习页 + 补齐自动学习主干能力（对齐 Windows 端 runAutoLoop）。
+
+### 交互与 UI 变更
+
+| 项目 | 1.0.0 | 1.1.0 |
+|---|---|---|
+| 「打开登录窗口」 | 在 WebView 里加载首页，但停留在总览页 | 直接切到「学习」页并在其中加载 U校园（已登录则打开课程管理页） |
+| 底部导航 | 4 个纯文字按钮 | 由 ViewModel 统一管理（便于程序化跳转），自动学习/打开任务会自动切到学习页 |
+| 总览页 | 状态 / 登录 / 课程 / AI 作答 | 新增「自动学习」卡片（阶段、剩余/已完成、当前任务、播放进度条）、「必修任务队列」（可点开）、「题目接管」卡片 |
+| 状态栏 | 课程数 | 必修进度 `已完成/总数` + AI Provider 模型与端点 |
+
+### 自动学习实现（对应 Windows 端 runAutoLoop）
+
+新增文件：
+- `automation/Inventory.kt`：读 `course/api/course/{instance}/default` 与按单元读 `course_progress`，`flattenTaskTree` 规则逐条移植（只取 `strategies.required`、`pass/pass2>0` 视为完成、`scoreDetail` 全 0 不参与计分、vocab-practice/reading/vocabulary/quiz 类型判定）。
+- `automation/AutoLoop.kt`：主循环与任务分发。
+- `automation/QuizSolver.kt`：快照 → AI Prompt → 填答案 → 提交。
+- `driver/PageLib.kt` + `assets/js/player.js` + `assets/js/auto.js`：页面侧能力（player.js 与 Windows 端逐字节一致；auto.js 提供可信点击/按文本点按钮）。
+
+覆盖度对照：
+
+| 能力 | Windows 端 | Android 1.1.0 |
+|---|---|---|
+| 必修任务目录 | `loadInventory` + `flattenTaskTree` | 同接口、同规则（Kotlin 移植） |
+| 打开任务 | `playerUrlFor` + `gotoLeaf` | `Inventory.playerUrl` + `driver.open`（hash 路由不空等 onPageFinished） |
+| 视频播放监护 | `watchMedia` 0.5s 轮询 + 末尾随机 1-4s 快进 + 卡住续播 | 0.9s 轮询 `mediaCmd` + `seekNearEnd(1-4s)` + 停滞 8 次续播 |
+| 阅读驻留 | `dwellReading` | 5s 步进 + 滚动，默认 120s |
+| 词汇卡 | `traverseVocabulary` | 点「下一个/继续」，连续 2 次点不到即结束 |
+| 练习 | AI `solveWithAI` → `applyAnswers` → `submitCurrent` | `Provider.solve` → 选项点坐标 + `fillBlank` → 按文本点提交并处理确认弹窗 |
+| 手动接管 | `needs-answer` + `quiz/answer` + `quiz/skip` | 同语义：`PendingQuiz` + 15 分钟等待，UI 提交 JSON 或跳过 |
+| 进度刷新 | `refreshTaskProgress`（单叶 course_progress） | `Inventory.leafComplete`（同接口） |
+| 出错跳过 | 有 | 有（每项失败即跳过并记录日志） |
+| 词汇学练 | 移动端 `user_module/answer/submit` 接口 | 未实现 → 按「手机端题」跳过并记日志 |
+| 刷课时 / 关机 | 有 | 未实现 |
+
+### 验收
+
+1. `gradle :app:assembleDebug` 通过，产物 `app-debug.apk`（14.37 MB，versionName 1.1.0 / versionCode 2）。
+2. `gradle :app:testDebugUnitTest` 通过（`CourseParserTest` 4/4）。
+3. 仍未在真机运行验证：本机无设备、无模拟器镜像。
+
+### 已知限制
+
+- `x-annotator-auth-token` 依赖 `WebViewClient.shouldInterceptRequest` 从学习页请求头捕获；若某些机型/内核不回传该头，自动学习会提示「未拿到学习页会话信息」，需真机确认后补兜底（例如页面内读取 axios 默认头）。
+- 练习页的题型覆盖：单选/多选（按字母）、填空、下拉中的「有 id 的选项组」；排序（sequence）与无 id 的下拉组会记为 skipped，需走手动接管。
+- 未做前台服务，自动学习期间需保持 App 在前台或系统未回收进程。
+
+## Android 客户端 1.0.0 — 2026-12-23
+
+**主题**：第二阶段 MVP（`Android/`）——原生壳 + 配置同步 + 手动 WebView 接管，Driver/Provider 与 Windows 端同构，为后续替换为 UiAutomator2 / Mobilewright 留出接口。
+
+### 架构（`Android/` 目录）
+
+```
+Android/
+├── settings.gradle.kts          阿里云 Maven 镜像（本机 dl.google.com 不可达）
+├── build.gradle.kts             AGP 8.7.3 / Kotlin 2.0.21 / compose plugin
+├── app/build.gradle.kts         compileSdk 34 · buildTools 34.0.0 · minSdk 26
+└── app/src/main/java/com/ucampus/companion/
+    ├── CompanionApp.kt          Application 入口（Debug 下开 WebView 远程调试）
+    ├── Container.kt             依赖装配 + uiState（state/logs/url 合并）
+    ├── MainActivity.kt          单 Activity + Compose
+    ├── core/                    与 UI/驱动无关的业务层
+    │   ├── Models.kt            CourseItem / LogEntry / AiConfig / CompanionState
+    │   ├── CourseParser.kt      课程列表纯解析（可 JVM 单测）
+    │   ├── ConfigStore.kt       ai.json 等价配置（SharedPreferences，兼容 base_url 别名）
+    │   ├── AnswerProvider.kt    AnswerProvider 接口 + OpenAI 兼容实现
+    │   └── LogBus.kt            环形日志（StateFlow）
+    ├── driver/
+    │   ├── AutomationDriver.kt  驱动抽象（open/evaluate/currentUrl/fetch）
+    │   └── WebViewDriver.kt     WebView 实现：evaluateJavascript + JS 桥回传 fetch 结果
+    ├── automation/CompanionService.kt   状态机：登录检测 / 课程拉取 / 手动接管
+    └── ui/                      Compose 界面（总览 / 学习 / 日志 / 设置）
+```
+
+### 与 Windows 端对照
+
+| 项目 | Windows 客户端 1.0.0 | Android 客户端 1.0.0 |
+|---|---|---|
+| 运行形态 | Electron 主进程 + Node sidecar | 单 Activity + Canvas WebView（无独立后台进程） |
+| UI | 原生 HTML/CSS + SSE | Jetpack Compose（4 个 Tab） |
+| 自动化载体 | 专用 Edge + CDP | App 内 WebView（evaluateJavascript） |
+| Driver 抽象 | `CdpAutomationDriver` | `WebViewDriver`（同签名 open/evaluate/fetch） |
+| 页面取数 | `pageFetch`（页面内 fetch + credentials） | `driver.fetch`（页面内 fetch + AndroidBridge 回调） |
+| 登录态识别 | jwt Cookie + localStorage 兜底 | 直接 fetch → localStorage jwt → CookieManager jwt 三级兜底 |
+| AI 答题 | `OpenAICompatibleProvider`（/chat/completions） | 同名同请求体（不发送 response_format 以兼容第三方） |
+| 配置格式 | `data/ai.json` | `SharedPreferences` 存同结构 JSON，支持导入/导出互通 |
+| 任务范围 | 自动播放/答题/词汇学练/刷课时/关机 | 本版仅登录 + 课程进度 + 手动接管作答（自动学习待接入） |
+
+### 验收结果
+
+1. `gradle :app:assembleDebug` 通过，产物 `app/build/outputs/apk/debug/app-debug.apk`（14.28 MB）。
+2. `gradle :app:testDebugUnitTest` 通过：`CourseParserTest` 4/4（教学班去重、archived 跳过、id 回退顺序、空列表），无需设备。
+3. 业务层与 UI 解耦：`core/`、`driver/`、`automation/` 均不引用 Compose，`CompanionService` 只依赖 `AutomationDriver` + `AnswerProvider`。
+
+### 已知限制 / 后续
+
+- 本机未连接真机、无模拟器（SDK 里没有 emulator 与 system-images），因此只做了编译与 JVM 单测验证，运行时行为需装到手机上确认。
+- 自动播放、自动答题、词汇学练、刷课时未实现：WebViewDriver 已提供 `evaluate`/`fetch`，后续按 Windows 端 `runAutoLoop` 规则逐项接入，业务层无需改。
+- 长时任务存活（前台服务 + 通知）尚未启用，当前依赖 Activity 前台运行。
+- `compileSdk` 固定 34：本机只有 platform 34，且 `dl.google.com` 不可达，无法自动下载 35；依赖因此选 Compose BOM 2024.06.00（1.6.8）。
+
+## Windows 客户端 1.0.0 — 2026-12-23
+
+**主题**：独立 DSH Windows 端产品化 MVP（第一阶段）——Electron 客户端 + Node sidecar 自动化服务，核心逻辑脱离 UI 与 DSH 对话。
+
+### 架构（`Windows/` 目录）
+
+```
+Windows/
+├── electron/
+│   ├── main.mjs            # 窗口生命周期、sidecar 进程托管（ELECTRON_RUN_AS_NODE）、IPC
+│   └── preload.cjs         # contextBridge 最小暴露（sidecar 端口）
+├── sidecar/                # 独立 Node 自动化服务（与 UI 解耦，可单独运行）
+│   ├── server.mjs          # 本地 HTTP：GET /health、GET /api/state、POST /api/action、GET /api/events(SSE)
+│   ├── service.mjs         # 核心服务（companion.js 移植）：登录→课程→任务队列→播放/答题→提交→记录
+│   ├── provider.mjs        # AnswerProvider 层：OpenAICompatibleProvider / ManualProvider
+│   ├── driver/
+│   │   └── cdp-driver.mjs  # AutomationDriver 实现：封装 core/* CDP 自动化模块
+│   └── core/               # 从 unipus-study-companion/lib 平移的纯 Node 模块
+│       (cdp/browser/app/player/ai/quiz-types/mouse/stt/util/power + pages/player.js + launch-edge.ps1)
+├── src/                    # 渲染进程 UI（无构建步骤，原生 HTML/JS/CSS）
+│   ├── index.html / app.js / styles.css / lang-zh.mjs
+└── tests/unit.mjs          # 验收测试（FakeDriver 全闭环）
+```
+
+### 与 DSH 插件架构的对照
+
+| 项目 | DSH 插件（unipus-study-companion 2.23.0） | Windows 客户端 1.0.0 |
+|---|---|---|
+| 运行形态 | cordis 插件，寄宿 DSH NEXT | 独立 Electron 进程 + Node sidecar 子进程 |
+| UI | DSH 面板（client.js 注入 webview） | 原生窗口：总览/任务队列、日志、设置 |
+| AI 答题 | OpenAI 兼容 API + DSH 会话兜底（sessionController.prompt） | 独立 AnswerProvider（`provider.solve()`），AI 失败/未配置自动进入手动接管，无 DSH 依赖 |
+| 自动化 | lib 模块直接调用 | 注入式 AutomationDriver（`CdpAutomationDriver`），Driver 可替换 |
+| 业务状态机 | companion.js（与 DSH/更新检查耦合） | service.mjs（移除 sessionController/dsh-tool/update.mjs，保留自动学习/刷课时/关机/低分重做全部规则） |
+| 任务规则 | 出错跳过、词汇学练移动端接口、0.5s 播放监护、拟人节奏、0 分误判防护 | 全量保留（同一套 core 模块 + 同一份 runAutoLoop 逻辑） |
+| 通信 | DSH webServer + sessionId 绑定 | 本地 HTTP + SSE（`/api/events` 实时推送日志与状态） |
+| 配置 | env / dataDir json / 面板 | 设置页 UI → `config/save`（ai.json / stt.json），Provider 热切换 |
+| 验收测试 | 33 项 | 10 项（静态依赖检查 + FakeDriver 闭环 + Provider 路径 + 白名单 + 0 分防护） |
+
+### 验收结果（按第一阶段标准）
+
+1. **核心逻辑不依赖 UI**：`service.mjs` 静态检查无 electron/client.js/require 引用；服务在纯 Node 进程独立运行（冒烟：`/health`、`/api/state`、`login/check` 29ms、`config/save` Provider 热切换、SSE hello 全部通过）。
+2. **不依赖 DSH 对话**：sessionController/dsh-tool/会话绑定全部移除；AI 答题走独立 Provider。
+3. **Driver 可替换**：FakeDriver 注入同一 service 跑通完整闭环（登录→选课→视频播放→AI 作答→提交→词汇学练→记录）；CDP 驱动与 Fake 驱动互换不影响服务层。
+4. **闭环功能**：登录（专用 Edge 窗口）→ 识别课程（必修目录）→ 播放（随机末尾 1-4s 快进 + 暂停恢复）/答题（AI Provider 或手动接管）/词汇学练（移动端接口）→ 提交 → 得分记录，任务队列实时展示进度/得分/低分标记。
+5. **异常接管**：AI 失败或未配置时 quiz 暂停挂起（`needs-answer`），客户端显示题目快照 + 答案 JSON 输入，支持填入提交（`quiz/answer`）与跳过（`quiz/skip`），恢复后队列继续。
+
+### 真实桌面验证修复（同日补丁，仍属 1.0.0）
+
+| 问题 | 根因 | 修复 | 文档 |
+|---|---|---|---|
+| 工作区内 `npm start` 无窗口、无输出 | ESM 主进程入口在本机崩溃；以绝对路径启动时 `app.isPackaged` 误判导致 sidecar 路径找错；工作区被 IDE 监听时进程瞬时退出 | 主进程改 CJS + `"type":"commonjs"`；sidecar 路径改 `fs.existsSync` 探测；`start.cmd` 镜像到 `%LOCALAPPDATA%\UcampusApp` 后启动 | mistake.md #14 |
+| `start.cmd` 输出乱码命令、`系统找不到文件 \node_modules\...` | 脚本为 UTF-8 中文 + LF 换行，cmd.exe 按 GBK 解码把行拆坏，`%DST%` 未赋值 | 脚本改纯 ASCII + CRLF，并增加 `%LOCALAPPDATA%`/`electron.exe` 存在性校验 | mistake.md #15 |
+| 点「打开登录窗口」只弹出 Edge 默认新标签页，不跳 U校园 | Electron 31 内置 Node 20.18 无全局 `WebSocket`，`core/cdp.mjs` 直接 `new WebSocket()` 抛 `WebSocket is not defined`，导航从未执行 | `cdp.mjs` 内置最小 RFC6455 客户端（net/tls 握手、文本帧收发、分片重组、ping/pong），有全局实现时优先用原生 | mistake.md #16 |
+| 保存 AI 密钥报 `Cannot set properties of null (setting 'hidden')`，误报为“与本地服务通信失败” | `app.js` 中 `shutdownCancel` 选择器写成 `#shutdown-cancel`（实际 id 为 `#btn-shutdown-cancel`），`renderHours()` 抛错并阻断 `renderLogs()`/`renderCfgStatus()`；`action()` 又把渲染异常包在同一 `try` 里 | 修正 id；`action()` 的 `try` 只包网络请求，`applyState()` 移出 | mistake.md #17 |
+
+验证：用 Electron 的 Node 20 直连真实 Edge（159.0.4402.72）CDP，`Page.navigate` 到 `uai.unipus.cn/app/home` 后正确重定向到 `sso.unipus.cn/sso/login`；`npm test` 10 项全部通过。
+
+### 已知限制
+
+- Agent 沙箱内 Electron 无法完整启动（mistake.md #14），UI 层需在真实桌面运行 `start.cmd` 验证；`npm install` 后若 electron 二进制缺失按 mistake.md #14 附注手动安装。
+- sidecar 运行时依赖宿主 Node 提供的 `fetch`（Node 18+）；WebSocket 已内置，不再要求 Node 22。
+- 打包（electron-builder NSIS）配置已就绪但未出安装包；Android 端（第二阶段）待启动。
+
 ## 2.23.0 — 2026-12-23
 
 **主题**：修复自动更新检查的触发可靠性：失败短重试 + 面板手动检查入口。

@@ -1,0 +1,354 @@
+package com.ucampus.companion.automation
+
+import com.ucampus.companion.core.AnswerProvider
+import com.ucampus.companion.core.AutoState
+import com.ucampus.companion.core.CourseItem
+import com.ucampus.companion.core.PendingQuiz
+import com.ucampus.companion.core.TaskItem
+import com.ucampus.companion.driver.AutomationDriver
+import com.ucampus.companion.driver.PageLib
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.random.Random
+
+/**
+ * 自动学习主循环（移动端），对应 Windows 端 runAutoLoop。
+ * 规则同 2.23.0：只做未完成的必修、出错自动跳过、手机端题跳过、
+ * 视频末尾随机 1-4s 快进、拟人停顿、完成后自动下一项。
+ */
+class AutoLoop(
+  private val driver: AutomationDriver,
+  private val provider: AnswerProvider,
+  private val logSink: (code: String, params: Map<String, String>, tone: String) -> Unit,
+  private val onState: (AutoState) -> Unit,
+  private val onQuiz: (PendingQuiz?) -> Unit,
+  private val onTasks: (List<TaskItem>) -> Unit,
+) {
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private var job: Job? = null
+  @Volatile private var stopped = false
+  private var manualSlot: CompletableDeferred<String?>? = null
+  private var tutorial: CourseItem? = null
+  private var ssoId: String = ""
+  private var token: String = ""
+  private var state = AutoState()
+
+  val running: Boolean get() = job?.isActive == true
+
+  private fun log(code: String, params: Map<String, String> = emptyMap(), tone: String = "info") {
+    logSink(code, params, tone)
+  }
+
+  fun start(course: CourseItem, sessionSsoId: String, rate: Double, maxMinutes: Int) {
+    if (running) return
+    stopped = false
+    tutorial = course
+    ssoId = sessionSsoId
+    state = AutoState(
+      running = true,
+      phase = "starting",
+      startedAt = System.currentTimeMillis(),
+      rate = rate,
+    )
+    onState(state)
+    job = scope.launch {
+      runCatching { loop(course, rate, maxMinutes) }.onFailure { error ->
+        log("autoTaskFailed", mapOf("name" to "-", "detail" to (error.message ?: "").take(160)), "error")
+        state = state.copy(running = false, phase = "failed", detail = error.message ?: "")
+        onState(state)
+      }
+    }
+  }
+
+  fun stop() {
+    stopped = true
+    manualSlot?.complete(null)
+    manualSlot = null
+    job?.cancel()
+    job = null
+    state = state.copy(running = false, phase = "stopped", detail = "")
+    onState(state)
+    log("autoStopped", emptyMap(), "info")
+  }
+
+  /** 手动接管提交：json 为 null 表示跳过该题。 */
+  fun provideManualAnswer(json: String?) {
+    manualSlot?.complete(json)
+    manualSlot = null
+  }
+
+  // ---- 主循环 ----
+
+  private suspend fun loop(course: CourseItem, rate: Double, maxMinutes: Int) {
+    val deadline = System.currentTimeMillis() + maxMinutes * 60_000L
+    log("autoOpening", mapOf("name" to course.name))
+    driver.open(Inventory.playerUrl(course))
+    delay(3000)
+    PageLib.inject(driver)
+
+    val auth = driver.capturePlayerAuth(20_000)
+    token = auth["x-annotator-auth-token"].orEmpty()
+    if (token.isBlank()) {
+      throw IllegalStateException("未拿到学习页会话信息，请在「学习」页打开课程后再开始")
+    }
+    val inventory = Inventory.load(driver, course, ssoId)
+    var tasks = inventory.tasks.toMutableList()
+    onTasks(tasks)
+    var pending = inventory.tasks.filter { !it.complete }
+    val doneCount = inventory.tasks.count { it.complete }
+    log("autoInventory", mapOf("pending" to pending.size.toString(), "done" to doneCount.toString()))
+    publish { it.copy(phase = "idle", totalPending = pending.size, totalDone = doneCount) }
+    if (pending.isEmpty()) { finish("done"); return }
+
+    while (!stopped && System.currentTimeMillis() < deadline) {
+      val task = pending.firstOrNull() ?: break
+      publish {
+        it.copy(
+          taskId = task.id,
+          taskName = task.name,
+          phase = "opening",
+          detail = "${task.unitLabel} · ${task.kindLabel}",
+          mediaCurrent = 0.0,
+          mediaDuration = 0.0,
+        )
+      }
+      val handled = runCatching { processTask(task, rate) }
+        .onFailure { log("autoTaskFailed", mapOf("name" to task.name, "detail" to (it.message ?: "").take(160)), "error") }
+        .getOrNull()
+
+      val complete = handled ?: Inventory.leafComplete(driver, course, ssoId, task.unit, token, task.id) ?: false
+      pending = pending.filterNot { it.id == task.id }
+      if (complete) {
+        // 标记任务完成并同步到 UI 任务列表，保持进度与账号状态同步
+        tasks = tasks.map { if (it.id == task.id) it.copy(complete = true) else it }.toMutableList()
+        onTasks(tasks)
+        publish { it.copy(totalPending = pending.size, totalDone = it.totalDone + 1) }
+        log("autoTaskDone", mapOf("name" to task.name))
+      } else {
+        publish { it.copy(totalPending = pending.size) }
+        log("autoTaskSkipped", mapOf("name" to task.name), "warn")
+      }
+      delay(1200L + Random.nextInt(0, 1500))
+    }
+
+    if (stopped) return
+    finish(if (pending.isEmpty()) "done" else "finished")
+  }
+
+  private suspend fun finish(phase: String) {
+    publish { it.copy(running = false, phase = phase, detail = "") }
+    log(if (phase == "done") "autoFinished" else "autoStopped", emptyMap(), "info")
+  }
+
+  private suspend fun processTask(task: TaskItem, rate: Double): Boolean? {
+    return when (task.kind) {
+      "media" -> {
+        openTask(task)
+        watchMedia(rate)
+        true
+      }
+      "reading" -> {
+        openTask(task)
+        dwell(seconds = 120)
+        true
+      }
+      "vocabulary" -> {
+        openTask(task)
+        traverseVocabulary()
+        true
+      }
+      "quiz" -> {
+        openTask(task)
+        solveQuiz(task)
+      }
+      "vocab-practice" -> {
+        openTask(task)
+        traverseVocabulary()
+        true
+      }
+      else -> {
+        if (task.likelyManual) {
+          log("autoManualTask", mapOf("name" to task.name), "warn")
+          false
+        } else {
+          openTask(task)
+          delay(2500)
+          true
+        }
+      }
+    }
+  }
+
+  /** 打开任务对应的播放器页并等待渲染完成（对应 PC 端 gotoLeaf/openLeaf + waitPlayerReady）。 */
+  private suspend fun openTask(task: TaskItem) {
+    val course = tutorial ?: error("course missing")
+    driver.open(Inventory.playerUrl(course, task.path))
+    delay(2200)
+    PageLib.inject(driver)
+    repeat(10) {
+      if (stopped) return
+      val snapshot = QuizSolver.snapshot(driver)
+      if (snapshot != null && snapshot.optBoolean("isPlayer") && !snapshot.optBoolean("initializing")) return
+      delay(900)
+    }
+    val last = QuizSolver.snapshot(driver)
+    if (last?.optBoolean("initializing") == true) {
+      throw IllegalStateException("学习页面一直停在“程序正在初始化”")
+    }
+  }
+
+  /** 视频/音频监护：0.5~1s 轮询，末尾随机 1-4s 快进，卡住自动续播。 */
+  private suspend fun watchMedia(rate: Double) {
+    PageLib.call(driver, "mediaCmd", "[\"play\", $rate]")
+    publish { it.copy(phase = "watching") }
+    val deadline = System.currentTimeMillis() + 45 * 60_000L
+    var lastTime = -1.0
+    var stall = 0
+    var seeked = false
+    while (!stopped && System.currentTimeMillis() < deadline) {
+      delay(900)
+      val snapshot = QuizSolver.snapshot(driver) ?: continue
+      if (snapshot.optBoolean("noticeVisible")) QuizSolver.dismissNotice(driver)
+      val media = pickMedia(snapshot) ?: continue
+      val duration = media.optDouble("duration", 0.0)
+      val position = media.optDouble("currentTime", 0.0)
+      publish { it.copy(mediaCurrent = position, mediaDuration = duration) }
+      if (media.optBoolean("ended")) break
+      if (!seeked && duration > 8 && position >= duration - 3) {
+        // 末尾随机快进 1-4s，与 PC 端一致
+        PageLib.call(driver, "mediaCmd", "[\"seekNearEnd\", 4]")
+        seeked = true
+      }
+      if (abs(position - lastTime) < 0.05) stall += 1 else stall = 0
+      lastTime = position
+      if (stall >= 8) {
+        PageLib.call(driver, "mediaCmd", "[\"play\", $rate]")
+        stall = 0
+      }
+    }
+    PageLib.call(driver, "pauseAll")
+  }
+
+  private fun pickMedia(snapshot: JSONObject): JSONObject? {
+    val list = snapshot.optJSONArray("media") ?: return null
+    val preferred = snapshot.optInt("primaryMediaIndex", -1)
+    if (preferred in 0 until list.length()) {
+      list.optJSONObject(preferred)?.let { return it }
+    }
+    for (index in 0 until list.length()) {
+      val media = list.optJSONObject(index) ?: continue
+      if (media.optDouble("duration", 0.0) > 0.5) return media
+    }
+    return null
+  }
+
+  /** 阅读/图文驻留：定时滚动，模拟人工阅读。 */
+  private suspend fun dwell(seconds: Int) {
+    publish { it.copy(phase = "reading", detail = "驻留 ${seconds}s") }
+    var left = seconds
+    while (!stopped && left > 0) {
+      delay(5_000)
+      left -= 5
+      PageLib.run(driver, "window.scrollBy(0, 320);")
+      publish { it.copy(detail = "驻留 ${left}s") }
+    }
+  }
+
+  /** 词汇卡翻页：连续点击“下一个/继续”，点不动就结束。 */
+  private suspend fun traverseVocabulary() {
+    publish { it.copy(phase = "reading", detail = "词汇卡翻页") }
+    var misses = 0
+    var steps = 0
+    while (!stopped && steps < 200 && misses < 2) {
+      val result = runCatching {
+        PageLib.run(driver, "__UC__.clickText(/^(下一个|下一张|继续|Next|Continue)$/i)")
+      }.getOrNull()
+      if (result == null || !result.contains("\"ok\":true")) {
+        misses += 1
+      } else {
+        misses = 0
+      }
+      steps += 1
+      delay(400L + Random.nextInt(0, 400))
+    }
+  }
+
+  /** 练习页：快照 → AI 作答（或手动接管）→ 填答案 → 提交。 */
+  private suspend fun solveQuiz(task: TaskItem): Boolean? {
+    val snapshot = QuizSolver.snapshot(driver) ?: return false
+    if (snapshot.optBoolean("mobileOnly")) {
+      log("autoMobileOnly", mapOf("name" to task.name), "warn")
+      return false
+    }
+    val prompt = QuizSolver.buildPrompt(snapshot, task)
+    if (prompt.length < 40) {
+      log("autoQuizEmpty", mapOf("name" to task.name), "warn")
+      return false
+    }
+
+    publish { it.copy(phase = "solving") }
+    var answers: String? = null
+    if (provider.isConfigured()) {
+      val result = provider.solve(prompt)
+      if (result.ok) answers = result.json
+      else log("autoAiFailed", mapOf("detail" to result.error.take(140)), "warn")
+    }
+
+    if (answers == null) {
+      val quiz = PendingQuiz(
+        taskId = task.id,
+        title = task.name,
+        reason = if (provider.isConfigured()) "ai-failed" else "no-provider",
+        message = if (provider.isConfigured()) "AI 作答失败，请手动填写答案 JSON，或跳过此题。" else "未配置 AI Provider，请手动填写答案 JSON，或跳过此题。",
+        snapshotJson = snapshot.toString(),
+      )
+      onQuiz(quiz)
+      publish { it.copy(phase = "needs-answer") }
+      val slot = CompletableDeferred<String?>()
+      manualSlot = slot
+      answers = withTimeoutOrNull(MANUAL_WAIT_MS) { slot.await() }
+      manualSlot = null
+      onQuiz(null)
+      publish { it.copy(phase = "solving") }
+      if (answers.isNullOrBlank()) {
+        log("autoManualSkipped", mapOf("name" to task.name), "warn")
+        return false
+      }
+    }
+
+    val report = QuizSolver.apply(driver, snapshot, answers)
+    log(
+      "autoApplied",
+      mapOf("applied" to report.applied.toString(), "failed" to report.failed.toString()),
+      if (report.failed > 0) "warn" else "info",
+    )
+    if (report.applied == 0) return false
+    delay(600L + Random.nextInt(0, 600))
+    val submitted = QuizSolver.submit(driver)
+    if (submitted) {
+      publish { it.copy(answeredCount = it.answeredCount + 1) }
+      log("autoSubmitted", mapOf("name" to task.name))
+    } else {
+      log("autoSubmitFailed", mapOf("name" to task.name), "warn")
+    }
+    delay(2000)
+    return submitted
+  }
+
+  private fun publish(block: (AutoState) -> AutoState) {
+    state = block(state)
+    onState(state)
+  }
+
+  private companion object {
+    const val MANUAL_WAIT_MS = 15 * 60 * 1000L
+  }
+}

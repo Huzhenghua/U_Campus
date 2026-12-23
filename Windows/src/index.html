@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'" />
+  <title>U校园学习助手</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">U校园学习助手</div>
+        <div class="brand-sub">Windows 客户端</div>
+      </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-view="overview">总览 · 任务队列</button>
+        <button class="nav-btn" data-view="logs">运行日志</button>
+        <button class="nav-btn" data-view="settings">设置</button>
+      </nav>
+      <div class="side-status" id="side-status">
+        <div class="status-row"><span>登录</span><b id="ss-login">—</b></div>
+        <div class="status-row"><span>学习窗口</span><b id="ss-browser">—</b></div>
+        <div class="status-row"><span>AI 答题</span><b id="ss-ai">—</b></div>
+        <div class="status-row"><span>进度</span><b id="ss-progress">—</b></div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- 总览 -->
+      <section id="view-overview" class="view active">
+        <div class="card" id="login-card">
+          <div class="card-head">
+            <h2>1. 登录 U校园</h2>
+            <div class="card-actions">
+              <button id="btn-login" class="btn primary">打开登录窗口</button>
+              <button id="btn-login-check" class="btn">我已登录，检查状态</button>
+              <button id="btn-browser-close" class="btn danger ghost">关闭学习窗口</button>
+            </div>
+          </div>
+          <p class="hint" id="login-hint">首次使用请点击“打开登录窗口”，在专用 Edge 窗口中完成 U校园登录与验证码。</p>
+        </div>
+
+        <div class="card" id="course-card">
+          <div class="card-head">
+            <h2>2. 选择课程</h2>
+            <div class="card-actions">
+              <select id="course-select"><option value="">— 请先登录 —</option></select>
+              <button id="btn-courses-refresh" class="btn">刷新课程</button>
+              <button id="btn-course-enter" class="btn primary">进入课程</button>
+            </div>
+          </div>
+          <p class="hint">进入课程后自动读取必修任务目录。</p>
+        </div>
+
+        <div class="card" id="task-card">
+          <div class="card-head">
+            <h2>3. 必修任务队列</h2>
+            <div class="card-actions">
+              <button id="btn-refresh" class="btn">刷新进度</button>
+              <button id="btn-auto-start" class="btn primary">开始自动学习</button>
+              <button id="btn-auto-stop" class="btn danger">停止</button>
+            </div>
+          </div>
+          <div class="auto-banner" id="auto-banner" hidden>
+            <div class="auto-banner-main">
+              <span class="phase-chip" id="auto-phase">—</span>
+              <span id="auto-task-text">—</span>
+            </div>
+            <div class="auto-banner-media" id="auto-media-text" hidden></div>
+          </div>
+          <div class="table-wrap">
+            <table class="task-table" id="task-table">
+              <thead>
+                <tr><th>任务</th><th>单元</th><th>类型</th><th>状态</th><th>得分</th><th></th></tr>
+              </thead>
+              <tbody id="task-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card take-over" id="quiz-card" hidden>
+          <div class="card-head">
+            <h2>⏸ 题目接管：需要你作答</h2>
+            <div class="card-actions">
+              <button id="btn-quiz-submit" class="btn primary">填入并提交</button>
+              <button id="btn-quiz-skip" class="btn danger ghost">跳过此题</button>
+            </div>
+          </div>
+          <div id="quiz-ai-error" class="ai-error" hidden></div>
+          <div id="quiz-snapshot" class="quiz-snapshot"></div>
+          <label class="answer-label" for="quiz-answers">答案 JSON（如 {"choice-1":"A","blank-1":"answer"}）</label>
+          <textarea id="quiz-answers" rows="5" spellcheck="false" placeholder='{"choice-1":"A"}'></textarea>
+        </div>
+
+        <div class="card" id="hours-card">
+          <div class="card-head">
+            <h2>挂机刷课时（可选）</h2>
+            <div class="card-actions">
+              <input id="hours-minutes" type="number" min="1" max="1440" placeholder="定时(分钟)" class="input-sm" />
+              <button id="btn-hours-start" class="btn">开始刷课时</button>
+              <button id="btn-hours-stop" class="btn danger ghost">停止</button>
+              <button id="btn-shutdown-cancel" class="btn ghost" hidden>取消关机</button>
+            </div>
+          </div>
+          <p class="hint" id="hours-hint">随机进入必修页面挂机，模拟交互规避平台限制；与自动学习互斥。</p>
+        </div>
+      </section>
+
+      <!-- 日志 -->
+      <section id="view-logs" class="view">
+        <div class="card">
+          <div class="card-head"><h2>运行日志</h2><span id="log-count" class="muted"></span></div>
+          <ul class="log-list" id="log-list"></ul>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-head"><h2>AI 答题 Provider（OpenAI 兼容）</h2></div>
+          <div class="form-grid">
+            <label>Base URL<input id="cfg-base-url" type="text" placeholder="https://api.example.com/v1" /></label>
+            <label>API Key<input id="cfg-api-key" type="password" placeholder="sk-..." /></label>
+            <label>模型<input id="cfg-model" type="text" placeholder="gpt-4o-mini / deepseek-chat ..." /></label>
+            <label>Temperature<input id="cfg-temperature" type="number" step="0.1" min="0" max="2" placeholder="0.1" /></label>
+          </div>
+          <p class="hint" id="cfg-status">—</p>
+          <div class="card-actions">
+            <button id="btn-cfg-save" class="btn primary">保存配置</button>
+            <button id="btn-cfg-clear" class="btn ghost">清空输入</button>
+          </div>
+          <p class="hint">未配置或作答失败时，quiz 任务自动暂停进入“题目接管”，可手动作答或跳过。</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>自动学习参数（开始时生效）</h2></div>
+          <div class="form-grid">
+            <label>播放倍率（0.5–3）<input id="cfg-rate" type="number" step="0.5" min="0.5" max="3" placeholder="2" /></label>
+            <label>媒体超时（分钟）<input id="cfg-media-timeout" type="number" min="1" max="60" placeholder="15" /></label>
+            <label>阅读驻留（秒，留空按题型默认）<input id="cfg-study-seconds" type="number" min="10" max="1800" placeholder="180" /></label>
+          </div>
+          <p class="hint">必修任务逐个执行：出错自动跳过并继续下一项；词汇学练通过平台移动端接口自动完成。</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
