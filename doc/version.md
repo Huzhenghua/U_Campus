@@ -1,5 +1,19 @@
 # 版本迭代记录
 
+## 2.28.0 — 2026-12-23
+
+**主题**：文案调整——“满分重做”改名为“未满分重做”。
+
+### 变更
+
+- `client.js`：`fullScoreRedo` 文案 `满分重做` → `未满分重做`；`log.autoFullScoreMissed` 文本同步为“未满分重做未达成：…”。
+- `lib/companion.js` 注释同步措辞；逻辑无改动（仍为 2.27 的可选勾选项 `fullScoreOpt` → `auto/start fullScore`）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+
 ## 2.27.0 — 2026-12-23
 
 **主题**：把“满分重做”从独立按钮改为「开始自动学习」的可选勾选项（默认不勾选）。
