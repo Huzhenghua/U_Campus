@@ -155,3 +155,9 @@
   1. `lib/pages/player.js` 的 `dropdownOptionTarget` 找到目标 li 后先 `scrollIntoView({ block:'nearest', inline:'nearest', behavior:'instant' })`，再取坐标（page lib 14 → 15）。
   2. 实测 12 选项题（Unit 5 iExplore1 Task 3）：修复后 7 个选项全 selected 并提交 100 分；7 选项题正常。
   3. 测试 35 项通过，新增 scrollIntoView token 断言。
+## #16 已通过未满分题无法重做（2.22 之后 complete 就跳过）
+
+- **需求**：把已通过但没满分的必修计分题做满分。
+- **原因**：2.22.0 为避免“低分重做→平台 0 分→再重做”死循环，改成 `pendingRequired` 只含 `!task.complete`，`runAutoLoop` 遇到 complete 直接跳过。已通过但 score<100 的题从此无法再被自动学习处理。
+- **解决**（2.26.0）：新增 `fullScore` 模式（`auto/start` 传 `fullScore: true`，面板“满分重做”按钮）：`pendingRequired` 追加“已通过但分数已知 <100 的计分 quiz”，`runAutoLoop` 放行这类 complete 任务重做一轮；仍 <100 则 `autoSkipped` + `autoFullScoreMissed` 防止死循环。加了 score null/undefined 守卫（Number(null)=0 会误判）。
+- **测试**：35 passed；pendingRequired 逻辑验证通过。

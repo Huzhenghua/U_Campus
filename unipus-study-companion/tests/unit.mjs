@@ -624,7 +624,9 @@ test('completed tasks are never re-answered and low scores are informational onl
     'needsRedo: Boolean(task.needsRedo)',
     "this.log('autoRedoNeeded'",
     'task.needsRedo = shouldRedoTask(task)',
-    'task.required && !task.complete && !this.autoSkipped.has(task.id)',
+    'const fullScore = Boolean(this.autoOptions && this.autoOptions.fullScore);',
+    "const fullScoreRedo = Boolean(this.autoOptions.fullScore) && task.kind === 'quiz' && task.complete",
+    "this.log('autoFullScoreMissed'",
     'const done = required.filter((task) => task.complete).length',
     'if (task.complete) {',
   ]) {
@@ -638,6 +640,9 @@ test('completed tasks are never re-answered and low scores are informational onl
   assert.equal(client.includes('!isTaskComplete(task) || task.needsRedo'), false, 'completed tasks must not re-enter the pending list');
   assert.equal(client.includes("status === 'redo-needed'"), false, 'redo-needed result label must be removed');
   assert.equal(client.includes('state.requiredRedo > 0'), false, 'redo summary chip must be removed');
+  for (const token of ['fullScoreRedo', "request('auto/start', { rate: 2, fullScore: true })", 'fullScoreCandidates']) {
+    assert.ok(client.includes(token), 'panel must offer the full-score redo button: ' + token);
+  }
 });
 
 test('brush-hours mode opens a random required page and keeps activity alive', () => {

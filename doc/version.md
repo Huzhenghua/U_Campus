@@ -1,5 +1,24 @@
 # 版本迭代记录
 
+## 2.26.0 — 2026-12-23
+
+**主题**：新增“满分重做”模式：把已通过但未满分的必修计分题重做一遍。
+
+### 功能说明
+
+- `auto/start` 新增 `fullScore: true` 选项（面板新增“满分重做”按钮）：`pendingRequired()` 在原有未完成项之外，把 `required && kind === 'quiz' && graded !== false && 已通过 && 分数已知 && 分数 < 100` 的任务也加入队列。
+- `runAutoLoop` 的 `task.complete` 跳过条件放行这类任务（只重做“已通过但未满分”的计分题，其他已通过任务不动）；提交并验收后：
+  - 得分变 100 → 正常 `autoTaskDone`；
+  - 仍然 < 100 → `autoSkipped.add(task.id)` + 日志 `autoFullScoreMissed`，每题只重做一轮，避免死循环。
+- `client.js`：自动学习区新增“满分重做”按钮（`fullScoreCandidates` 为空时禁用）+ 文案 `fullScoreRedo` / `fullScoreHint` / `log.autoFullScoreMissed`。
+- 修正 `Number(null) = 0` 导致 score 未知的已通过题被误算作“未满分”（对 score 做 null/undefined 守卫）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+- `pendingRequired` 逻辑验证：normal 只含未完成；fullScore 模式加入 complete+80 的 quiz，排除 100 / 未计分 / score=null 的题。
+
 ## 2.25.0 — 2026-12-23
 
 **主题**：修复段落匹配题（下拉选择）选项较多时点不中的问题。

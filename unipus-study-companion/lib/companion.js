@@ -195,7 +195,7 @@ export class CompanionService {
     this.disposed = false;
     this.auto = idleAuto();
     this.autoSkipped = new Set();
-    this.autoOptions = { mediaTimeoutMs: 900000, studySeconds: null, useAi: true };
+    this.autoOptions = { mediaTimeoutMs: 900000, studySeconds: null, useAi: true, fullScore: false };
     this.autoLoop = null;
     this.hours = idleHours();
     this.hoursTask = null;
@@ -459,9 +459,16 @@ export class CompanionService {
 
   pendingRequired() {
     const tasks = this.active?.tasks || [];
-    // 已通过（pass/pass2=1）的任务不再重新作答：平台对重复提交会计 0 分，
-    // 反复重做既无意义也会反复触发“0 分需重做”的死循环。
-    return tasks.filter((task) => task.required && !task.complete && !this.autoSkipped.has(task.id));
+    const fullScore = Boolean(this.autoOptions && this.autoOptions.fullScore);
+    // 默认只处理未完成的必修项。满分重做模式（auto/start 传 fullScore:true）下，
+    // 已通过但得分不足 100 的计分题也会重新作答（每轮一次；未满分则 autoSkipped 防止死循环）。
+    return tasks.filter((task) => {
+      if (!task.required || this.autoSkipped.has(task.id)) return false;
+      if (!task.complete) return true;
+      return fullScore && task.kind === 'quiz' && task.graded !== false
+        && task.score !== null && task.score !== undefined
+        && Number.isFinite(Number(task.score)) && Number(task.score) < 100;
+    });
   }
 
   publicAuto() {
@@ -855,6 +862,9 @@ export class CompanionService {
     Object.assign(this.active, inventory);
     this.browserRunning = true;
     this.autoSkipped = new Set();
+    // 满分重做模式需在 pendingRequired() 之前生效（该函数依据 autoOptions.fullScore 决定
+    // 是否把“已通过但未满分”的计分题也放进队列）。
+    this.autoOptions = { ...this.autoOptions, fullScore: payload.fullScore === true };
     const pending = this.pendingRequired();
     const counts = this.counts();
     if (!pending.length) {
@@ -877,6 +887,8 @@ export class CompanionService {
       studySeconds: Number.isFinite(studyRaw) && studyRaw > 0 ? Math.min(studyRaw, 1800) : null,
       dshTimeoutMs: Number.isFinite(dshTimeoutRaw) && dshTimeoutRaw >= 30000 ? Math.min(dshTimeoutRaw, 1800000) : 300000,
       useAi: payload.useAi !== false,
+      // 满分重做模式：已通过但得分不足 100 的计分题重新作答一次。
+      fullScore: payload.fullScore === true,
     };
     const auto = idleAuto();
     auto.running = true;
@@ -910,7 +922,10 @@ export class CompanionService {
       // skip it instead of jumping to (and replaying) an already finished video.
       // 已通过的任务（含低分）一律不再重新作答：平台对重复提交会计 0 分。
       try { await refreshTaskProgress(this.active, task); } catch {}
-      if (task.complete) {
+      const fullScoreRedo = Boolean(this.autoOptions.fullScore) && task.kind === 'quiz' && task.complete
+        && task.graded !== false && task.score !== null && task.score !== undefined
+        && Number.isFinite(Number(task.score)) && Number(task.score) < 100;
+      if (task.complete && !fullScoreRedo) {
         this.pushResult(task, 'done', { progress: { pass: task.pass, pass2: task.pass2, duration: task.duration, score: task.score } });
         this.log('autoTaskDone', { name: task.name });
         if (task.needsRedo) this.log('autoRedoNeeded', { name: task.name, score: task.score ?? '' });
@@ -1124,7 +1139,15 @@ export class CompanionService {
         continue;
       }
       if (outcome.status === 'done') {
-        this.log('autoTaskDone', { name: task.name });
+        if (this.autoOptions.fullScore && task.kind === 'quiz' && task.complete
+            && task.score !== null && task.score !== undefined
+            && Number.isFinite(Number(task.score)) && Number(task.score) < 100) {
+          // 满分重做后仍未满分：跳过该题，避免无限重试（题已通过，不阻塞其他题）。
+          this.autoSkipped.add(task.id);
+          this.log('autoFullScoreMissed', { name: task.name, score: task.score });
+        } else {
+          this.log('autoTaskDone', { name: task.name });
+        }
         continue;
       }
       // Never stall the queue: mark this point as handled and move on, regardless of whether
