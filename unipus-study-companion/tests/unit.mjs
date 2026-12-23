@@ -640,8 +640,8 @@ test('completed tasks are never re-answered and low scores are informational onl
   assert.equal(client.includes('!isTaskComplete(task) || task.needsRedo'), false, 'completed tasks must not re-enter the pending list');
   assert.equal(client.includes("status === 'redo-needed'"), false, 'redo-needed result label must be removed');
   assert.equal(client.includes('state.requiredRedo > 0'), false, 'redo summary chip must be removed');
-  for (const token of ['fullScoreRedo', "request('auto/start', { rate: 2, fullScore: true })", 'fullScoreCandidates']) {
-    assert.ok(client.includes(token), 'panel must offer the full-score redo button: ' + token);
+  for (const token of ['fullScoreRedo', 'fullScoreOpt', 'fullScore: fullScoreOpt', 'fullScoreCandidates', 'fullScoreOptionCount', "type: 'checkbox'"]) {
+    assert.ok(client.includes(token), 'panel must offer the optional full-score redo checkbox: ' + token);
   }
 });
 

@@ -152,7 +152,8 @@ window.__ModuleLoader__.load({
       autoTitle: '自动完成必修',
       autoStart: '开始自动学习',
       fullScoreRedo: '满分重做',
-      fullScoreHint: '把已通过但得分不足 100 的计分题重做一遍（每题最多重试一次）；未满分会自动跳过，不会死循环。',
+      fullScoreHint: '勾选后，「开始自动学习」会同时重做已通过但得分不足 100 的计分题（每题最多一次；未满分会自动跳过，不会死循环）。',
+      fullScoreOptionCount: '未满分 {count} 题',
       'log.autoFullScoreMissed': '满分重做未达成：{name} 得分 {score}，已跳过。',
       autoStop: '停止',
       autoStopping: '正在停止…',
@@ -437,7 +438,8 @@ window.__ModuleLoader__.load({
       autoTitle: 'Auto-complete required items',
       autoStart: 'Start auto study',
       fullScoreRedo: 'Redo for full score',
-      fullScoreHint: 'Re-answer required graded exercises already passed with a score below 100 (one retry each; missed ones are skipped).',
+      fullScoreHint: 'When checked, Start auto study also re-answers required graded exercises already passed with a score below 100 (one retry each; missed ones are skipped).',
+      fullScoreOptionCount: '{count} below 100',
       'log.autoFullScoreMissed': 'Full-score retry did not reach 100: {name} scored {score}; skipped.',
       autoStop: 'Stop',
       autoStopping: 'Stopping…',
@@ -857,6 +859,7 @@ window.__ModuleLoader__.load({
       const [quizError, setQuizError] = useState(null);
       const [hoursMinutes, setHoursMinutes] = useState('');
       const [shutdownAfterClose, setShutdownAfterClose] = useState(false);
+      const [fullScoreOpt, setFullScoreOpt] = useState(false);
       const manualRef = useRef(false);
       const pollRef = useRef(false);
       const handledEnded = useRef(new Set());
@@ -1094,12 +1097,7 @@ window.__ModuleLoader__.load({
 
       function handleAutoStart() {
         setQuizError(null);
-        request('auto/start', { rate: 2 });
-      }
-
-      function handleFullScoreStart() {
-        setQuizError(null);
-        request('auto/start', { rate: 2, fullScore: true });
+        request('auto/start', { rate: 2, fullScore: fullScoreOpt });
       }
 
       function handleAutoStop() {
@@ -1327,12 +1325,12 @@ const fullScoreCandidates = state && Array.isArray(state.tasks) ? state.tasks.fi
               autoStoppable
                 ? h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall', onClick: handleAutoStop, disabled: Boolean(busy) && busy !== 'auto/stop' },
                   busy === 'auto/stop' ? T('autoStopping') : T('autoStop'))
-                : h(Fragment, null,
-                  h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: handleAutoStart, disabled: Boolean(busy) || pending.length === 0 || Boolean(quiz) },
-                    T('autoStart')),
-                  h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall', onClick: handleFullScoreStart, disabled: Boolean(busy) || fullScoreCandidates.length === 0 || Boolean(quiz), title: T('fullScoreHint') },
-                    T('fullScoreRedo')),
-                ),
+                : h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: handleAutoStart, disabled: Boolean(busy) || Boolean(quiz) || (pending.length === 0 && !(fullScoreOpt && fullScoreCandidates.length > 0)) },
+                  T('autoStart')),
+            ),
+            h('label', { className: 'ucp-muted ucp-small ucp-fullScoreOption', title: T('fullScoreHint'), style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+              h('input', { type: 'checkbox', checked: fullScoreOpt, disabled: Boolean(busy) || autoStoppable, onChange: (ev) => setFullScoreOpt(Boolean(ev.target.checked)) }),
+              T('fullScoreRedo') + ' · ' + T('fullScoreOptionCount', { count: fullScoreCandidates.length }),
             ),
             h('div', { className: 'ucp-autoStatus' + (auto.running ? ' ucp-autoStatusRunning' : ''), role: 'status' },
               h('span', { className: 'ucp-statusDot', 'aria-hidden': true }),

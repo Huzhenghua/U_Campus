@@ -1,5 +1,22 @@
 # 版本迭代记录
 
+## 2.27.0 — 2026-12-23
+
+**主题**：把“满分重做”从独立按钮改为「开始自动学习」的可选勾选项（默认不勾选）。
+
+### 变更
+
+- `client.js`：自动学习区新增复选框 **“满分重做 · 未满分 N 题”**（`fullScoreOpt` state，默认 false）。勾选后点「开始自动学习」→ `auto/start` 带 `fullScore: true`；不勾选保持原行为（只做未完成任务）。
+- 「开始自动学习」按钮 disabled 条件：没有未完成任务时，若勾选了满分重做且存在未满分候选（score<100 的已通过计分题）仍可点。
+- 去掉独立的「满分重做」按钮 / `handleFullScoreStart`。
+- 字典：`fullScoreHint`、`fullScoreOptionCount` 文案更新；复选框在自动学习运行中禁用。
+- 服务端逻辑沿用 2.26.0（`autoOptions.fullScore` → `pendingRequired` 追加未满分题 → `runAutoLoop` 放行重做一轮）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+
 ## 2.26.0 — 2026-12-23
 
 **主题**：新增“满分重做”模式：把已通过但未满分的必修计分题重做一遍。
