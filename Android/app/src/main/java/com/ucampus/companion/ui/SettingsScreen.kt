@@ -53,7 +53,12 @@ import com.ucampus.companion.core.UpdateChecker
 import com.ucampus.companion.core.UpdateInfo
 
 @Composable
-fun SettingsScreen(state: CompanionState, vm: CompanionViewModel, onOpenGuide: () -> Unit = {}) {
+fun SettingsScreen(
+  state: CompanionState,
+  vm: CompanionViewModel,
+  onOpenGuide: () -> Unit = {},
+  onOpenKeepAlive: () -> Unit = {},
+) {
   val clipboard = LocalClipboardManager.current
   val uriHandler = LocalUriHandler.current
   var baseUrl by remember(state.aiConfig) { mutableStateOf(state.aiConfig.baseUrl) }
@@ -192,6 +197,11 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel, onOpenGuide: (
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+      }
+    }
+    item {
+      Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        KeepAliveEntryRow(onOpen = onOpenKeepAlive)
       }
     }
     item {

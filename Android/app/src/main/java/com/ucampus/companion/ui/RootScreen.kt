@@ -65,6 +65,7 @@ fun RootScreen() {
   val tabName by vm.tab.collectAsState()
   val current = runCatching { Tab.valueOf(tabName) }.getOrDefault(Tab.Overview)
   var showGuide by remember { mutableStateOf(!vm.hasSeenGuide()) }
+  var showKeepAlive by remember { mutableStateOf(false) }
 
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     // 学习窗口始终保留在组合中：切到其它页不销毁 WebView，登录态与页面进度不丢。
@@ -90,9 +91,14 @@ fun RootScreen() {
       Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.padding(bottom = 60.dp)) {
           when (current) {
-            Tab.Overview -> OverviewScreen(state = state, vm = vm)
+            Tab.Overview -> OverviewScreen(state = state, vm = vm, onOpenKeepAlive = { showKeepAlive = true })
             Tab.Logs -> LogsScreen(state = state, onClear = vm::clearLogs)
-            Tab.Settings -> SettingsScreen(state = state, vm = vm, onOpenGuide = { showGuide = true })
+            Tab.Settings -> SettingsScreen(
+              state = state,
+              vm = vm,
+              onOpenGuide = { showGuide = true },
+              onOpenKeepAlive = { showKeepAlive = true },
+            )
             Tab.Status -> StatusScreen(state = state, vm = vm)
             Tab.Learn -> Unit
           }
@@ -111,6 +117,12 @@ fun RootScreen() {
         showGuide = false
         vm.markGuideSeen()
       })
+    }
+
+    if (showKeepAlive) {
+      Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        KeepAliveScreen(onBack = { showKeepAlive = false })
+      }
     }
   }
 }

@@ -48,7 +48,11 @@ import com.ucampus.companion.core.TaskItem
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
+fun OverviewScreen(
+  state: CompanionState,
+  vm: CompanionViewModel,
+  onOpenKeepAlive: () -> Unit = {},
+) {
   LazyColumn(
     modifier = Modifier.fillMaxWidth(),
     contentPadding = PaddingValues(16.dp),
@@ -58,7 +62,7 @@ fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
     item { LoginCard(state, vm) }
     item { CourseCard(state, vm) }
     item { AutoCard(state, vm) }
-    item { HoursCard(state, vm) }
+    item { HoursCard(state, vm, onOpenKeepAlive) }
     item { TaskQueueCard(state, vm) }
     state.pendingQuiz?.let { quiz ->
       item { TakeOverCard(state, quiz.title, quiz.message, vm) }
@@ -269,7 +273,7 @@ private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
+private fun HoursCard(state: CompanionState, vm: CompanionViewModel, onOpenKeepAlive: () -> Unit = {}) {
   val hours = state.hours
   var customMinutes by remember { mutableStateOf("") }
   val minutesValue = customMinutes.trim().toIntOrNull()
@@ -300,6 +304,7 @@ private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
       style = MaterialTheme.typography.labelSmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    KeepAliveHint(onOpen = onOpenKeepAlive)
     if (hours.running || hours.phase != "idle") {
       val label = HOURS_PHASE_LABEL[hours.phase] ?: hours.phase
       Text(

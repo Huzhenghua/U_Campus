@@ -1,5 +1,39 @@
 ﻿# 版本迭代记录
 
+## Android 1.5.0 — 2026-12-24
+
+**主题**：新增「后台保活」引导页与通知权限申请，让锁屏刷课时在各厂商 ROM 上更容易持续。
+
+### 与 1.4.3 的对照
+
+| 项目 | 1.4.3 | 1.5.0 |
+|---|---|---|
+| 保活引导 | 无（仅在开始刷课时自动弹一次系统电池优化授权） | 新增 `core/KeepAlive.kt` + `ui/KeepAliveScreen.kt`：识别厂商（小米/Redmi、vivo/iQOO、OPPO/一加/realme、华为、荣耀、三星、魅族、其它），展示电池优化白名单与通知权限状态，一键跳厂商「自启动 / 后台管理」页（ComponentName 逐个探测，全部不可用回落应用详情页）、电池优化设置、应用详情页 |
+| 通知权限 | 未申请（Android 13+ 前台服务通知不显示） | 设置页「后台保活」卡片与引导页提供「授权通知」按钮，运行时申请 `POST_NOTIFICATIONS`；授权后卡片状态自动刷新 |
+| 刷课时卡片提示 | 无 | 未同时满足「电池优化白名单 + 通知权限」时显示「当前未加入白名单，可能锁屏被冻结」+「去设置」入口，直达引导页 |
+| 开始刷课时 | 自动弹系统电池优化授权（会打断刚打开的学习页） | 改为写日志 `keepAliveWarning`（含电池优化/通知状态），由用户从引导页处理，不再抢焦点 |
+| 厂商说明 | 无 | 按厂商给出具体开关路径（如小米「省电策略 → 无限制」、vivo「后台耗电管理」、OPPO「应用速冻」、华为/荣耀「应用启动管理 → 手动管理」、三星「永不休眠的应用」） |
+| 版本号 | versionCode 17 / 1.4.3 | versionCode 18 / 1.5.0 |
+
+### 变更文件
+
+- `core/KeepAlive.kt`（新增）：厂商枚举与说明、`readStatus`（`isIgnoringBatteryOptimizations` + `areNotificationsEnabled`）、电池优化/通知/应用详情跳转、厂商后台管理页探测。
+- `ui/KeepAliveScreen.kt`（新增）：`rememberKeepAliveStatus`（ON_RESUME 自动刷新）、`rememberNotificationPermissionRequester`、`KeepAliveScreen`、`KeepAliveHint`、`KeepAliveEntryRow`。
+- `ui/SettingsScreen.kt`：新增「后台保活」卡片（状态 + 保活引导 + 授权通知）。
+- `ui/RootScreen.kt`：新增保活引导页覆盖层与返回；设置/总览都可进入。
+- `ui/OverviewScreen.kt`：刷课时卡片新增保活提示与跳转。
+- `automation/CompanionService.kt`：开始刷课时不再弹系统页面，改为 `keepAliveWarning` 日志。
+- `ui/LogText.kt`：新增 `keepAliveWarning` 文案。
+- `app/build.gradle.kts`：versionCode 18 / versionName 1.5.0。
+
+### 验证（小米真机）
+
+- 设置页「后台保活」显示「电池优化白名单：已加入 · 通知权限：未允许」。
+- 点「授权通知」→ 系统弹窗「允许“U校园学习助手”发送通知？」→ 选「始终允许」→ `POST_NOTIFICATIONS: granted=true`，卡片自动变为「已允许」。
+- 引导页显示「机型：Xiaomi 2605EPN8EC」「你的机型：小米 / Redmi」及对应开关路径。
+- 点「自启动 / 后台管理」成功打开 `com.miui.securitycenter/...AutoStartManagementActivity`。
+- 临时移出电池优化白名单后，总览刷课时卡片出现「当前未加入白名单，可能锁屏被冻结」+「去设置」，点击正确进入引导页；随后恢复白名单。
+
 ## Android 1.4.3 — 2026-12-24
 
 **主题**：修复刷课时卡在“程序正在初始化”；锁屏/息屏后真正持续刷课时（对抗国产 ROM 冻结）。

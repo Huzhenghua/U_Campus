@@ -6,6 +6,7 @@ import com.ucampus.companion.core.AutoState
 import com.ucampus.companion.core.CompanionState
 import com.ucampus.companion.core.ConfigStore
 import com.ucampus.companion.core.CourseParser
+import com.ucampus.companion.core.KeepAlive
 import com.ucampus.companion.core.LogBus
 import com.ucampus.companion.core.PendingQuiz
 import com.ucampus.companion.core.TaskItem
@@ -13,7 +14,6 @@ import com.ucampus.companion.core.UpdateChecker
 import com.ucampus.companion.core.UpdateInfo
 import com.ucampus.companion.driver.AutomationDriver
 import android.content.Context
-import android.os.PowerManager
 import android.webkit.CookieManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -227,23 +227,21 @@ class CompanionService(
       log("hoursNoTask", tone = "warn")
       return
     }
-    requestIgnoreBatteryOptimizations()
+    // 白名单只在界面上提示（「设置 → 后台保活」），不在这里弹系统页面：
+    // 刚打开学习页时跳系统 Activity 会打断页面加载，导致任务打开失败。
+    val keepAliveStatus = appContext?.let { KeepAlive.readStatus(it) }
+    if (keepAliveStatus != null && !keepAliveStatus.probablySafe) {
+      log(
+        "keepAliveWarning",
+        mapOf(
+          "battery" to if (keepAliveStatus.batteryWhitelisted) "已加入" else "未加入",
+          "notify" to if (keepAliveStatus.notificationsEnabled) "已允许" else "未允许",
+        ),
+        "warn",
+      )
+    }
     if (!hoursLoop.start(course, _state.value.tasks, minutes)) {
       log("hoursNoTask", tone = "warn")
-    }
-  }
-
-  /** 未加入电池优化白名单时，弹出系统“忽略电池优化”授权，减少锁屏被冻结的概率。 */
-  private fun requestIgnoreBatteryOptimizations() {
-    val context = appContext?.applicationContext ?: return
-    runCatching {
-      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-      if (pm.isIgnoringBatteryOptimizations(context.packageName)) return
-      val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-        data = android.net.Uri.parse("package:${context.packageName}")
-        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      context.startActivity(intent)
     }
   }
 
