@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -231,6 +232,12 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel, onOpenGuide: (
             title = "问题反馈 Issues",
             subtitle = "${UpdateChecker.REPO_URL}/issues",
             onClick = { runCatching { uriHandler.openUri("${UpdateChecker.REPO_URL}/issues") } },
+          )
+          DocRow(
+            icon = Icons.Outlined.Star,
+            title = "觉得好用？给个 Star ⭐",
+            subtitle = "去 GitHub 给项目加星，是持续更新最大的动力",
+            onClick = { runCatching { uriHandler.openUri(UpdateChecker.REPO_URL) } },
           )
         }
       }
