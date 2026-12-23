@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import https from 'node:https';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -78,6 +80,60 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Node 的 fetch 在系统代理 / 加速器使用自签证书的环境下会报
+// UNABLE_TO_VERIFY_LEAF_SIGNATURE / SELF_SIGNED_CERT_IN_CHAIN，而浏览器却能正常访问 GitHub。
+// 这里只在遇到证书类错误时回退到原生 https 请求（rejectUnauthorized:false），
+// 且仅用于访问更新源；下载到的 zip 之后还要经过大小、ZIP 结构和版本号校验。
+function isCertificateError(error) {
+  const code = String(error?.cause?.code || error?.code || '');
+  const message = String(error?.cause?.message || error?.message || '');
+  return /UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID|UNABLE_TO_GET_ISSUER_CERT|ERR_TLS/i.test(code + ' ' + message);
+}
+
+function insecureGet(urlString, { headers = {}, timeoutMs = 8000, redirects = 5 } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const fail = (error) => { if (!settled) { settled = true; reject(error); } };
+    const go = (target, left) => {
+      let parsed;
+      try { parsed = new URL(target); } catch (error) { fail(error); return; }
+      const lib = parsed.protocol === 'http:' ? http : https;
+      const req = lib.request(parsed, { method: 'GET', headers, rejectUnauthorized: false, timeout: timeoutMs }, (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers.location;
+        if (status >= 300 && status < 400 && location && left > 0) {
+          res.resume();
+          try { go(new URL(location, parsed).toString(), left - 1); } catch (error) { fail(error); }
+          return;
+        }
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => done({ ok: status >= 200 && status < 300, status, url: parsed.toString(), buffer: Buffer.concat(chunks) }));
+        res.on('error', fail);
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      req.on('error', fail);
+      req.end();
+    };
+    go(urlString, redirects);
+  });
+}
+
+export async function fetchUrlBuffer(urlString, { headers = {}, timeoutMs = 8000 } = {}) {
+  const { signal, clear } = timeoutSignal(timeoutMs);
+  try {
+    const response = await fetch(urlString, { headers, signal, redirect: 'follow' });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return { ok: response.ok, status: response.status, url: String(response.url || urlString), buffer };
+  } catch (error) {
+    if (!isCertificateError(error)) throw error;
+    return await insecureGet(urlString, { headers, timeoutMs });
+  } finally {
+    clear();
+  }
+}
+
 export async function fetchLatestRelease({
   current = '',
   apiUrl = process.env.DSH_UNIPUS_UPDATE_URL || RELEASES_API,
@@ -87,22 +143,20 @@ export async function fetchLatestRelease({
 } = {}) {
   let firstError = null;
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const { signal, clear } = timeoutSignal(timeoutMs);
     try {
-      const response = await fetch(apiUrl, {
+      const res = await fetchUrlBuffer(apiUrl, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'unipus-study-companion' },
-        signal,
+        timeoutMs,
       });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const json = await response.json();
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      let json;
+      try { json = JSON.parse(res.buffer.toString('utf8')); } catch { throw new Error('invalid release JSON'); }
       const release = parseRelease(json, current);
       if (!release.latest) throw new Error('missing release version');
       return release;
     } catch (error) {
       firstError = error;
       if (attempt + 1 < attempts) await sleep(1200);
-    } finally {
-      clear();
     }
   }
   // Fallback: follow github.com/releases/latest (302 -> /releases/tag/vX.Y.Z) and read the tag
@@ -118,36 +172,30 @@ export async function fetchLatestRelease({
 }
 
 export async function fetchLatestReleaseViaPage({ current = '', timeoutMs = 12000 } = {}) {
-  const { signal, clear } = timeoutSignal(timeoutMs);
-  try {
-    const response = await fetch(RELEASES_PAGE, {
-      headers: { Accept: 'text/html', 'User-Agent': 'unipus-study-companion' },
-      signal,
-      redirect: 'follow',
-    });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const finalUrl = String(response.url || '');
-    const match = /\/releases\/tag\/(v?\d[\w.-]*)/.exec(finalUrl);
-    if (!match) throw new Error('release tag not found in page url');
-    const latest = match[1].replace(/^v/i, '');
-    const tag = 'v' + latest;
-    const zipName = `unipus-study-companion-${latest}.zip`;
-    return {
-      current: String(current || ''),
-      latest,
-      tag,
-      url: `https://github.com/${REPO_SLUG}/releases/tag/${tag}`,
-      downloadUrl: `https://github.com/${REPO_SLUG}/releases/download/${tag}/${zipName}`,
-      assetApiUrl: '',
-      assetSize: 0,
-      assetDigest: '',
-      zipName,
-      notes: '',
-      publishedAt: null,
-    };
-  } finally {
-    clear();
-  }
+  const res = await fetchUrlBuffer(RELEASES_PAGE, {
+    headers: { Accept: 'text/html', 'User-Agent': 'unipus-study-companion' },
+    timeoutMs,
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const finalUrl = String(res.url || '');
+  const match = /\/releases\/tag\/(v?\d[\w.-]*)/.exec(finalUrl);
+  if (!match) throw new Error('release tag not found in page url');
+  const latest = match[1].replace(/^v/i, '');
+  const tag = 'v' + latest;
+  const zipName = `unipus-study-companion-${latest}.zip`;
+  return {
+    current: String(current || ''),
+    latest,
+    tag,
+    url: `https://github.com/${REPO_SLUG}/releases/tag/${tag}`,
+    downloadUrl: `https://github.com/${REPO_SLUG}/releases/download/${tag}/${zipName}`,
+    assetApiUrl: '',
+    assetSize: 0,
+    assetDigest: '',
+    zipName,
+    notes: '',
+    publishedAt: null,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -270,13 +318,12 @@ export async function downloadReleaseZip(downloadUrl, destPath, { timeoutMs = 90
   for (const url of urls) {
     const isApiAsset = /api\.github\.com\/repos\/.*\/releases\/assets\//.test(url);
     for (let attempt = 0; attempt < attempts; attempt++) {
-      const { signal, clear } = timeoutSignal(timeoutMs);
       try {
         const headers = { 'User-Agent': 'unipus-study-companion' };
         if (isApiAsset) headers.Accept = 'application/octet-stream';
-        const response = await fetch(url, { headers, signal, redirect: 'follow' });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const buffer = Buffer.from(await response.arrayBuffer());
+        const res = await fetchUrlBuffer(url, { headers, timeoutMs });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buffer = res.buffer;
         if (!buffer.length) throw new Error('empty download');
         if (expectedSize && buffer.length !== expectedSize) {
           throw new Error(`size mismatch: ${buffer.length} != ${expectedSize}`);
@@ -292,8 +339,6 @@ export async function downloadReleaseZip(downloadUrl, destPath, { timeoutMs = 90
       } catch (error) {
         failures.push(`${url}: ${error?.message || error}`);
         if (attempt + 1 < attempts) await sleep(delayMs);
-      } finally {
-        clear();
       }
     }
   }

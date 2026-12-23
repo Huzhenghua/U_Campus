@@ -108,6 +108,73 @@ export function formatQuizPrompt(pending, transcript = '') {
  * Create the plain DSH ToolDefinition object for `unipus_answer_quiz`.
  * Uses the raw supported JSON Schema subset so no bare @deepseek-ai import is needed.
  */
+export const UPDATE_TOOL_NAME = 'unipus_update_plugin';
+
+/**
+ * `unipus_update_plugin`: let the DSH AI update the study companion from its GitHub repository.
+ * Used when the user says “检查更新失败”, “更新 U校园插件”, or hands over a downloaded release zip.
+ */
+export function createUpdateTool(service) {
+  return {
+    name: UPDATE_TOOL_NAME,
+    host: 'independent',
+    description:
+      'Update the U Campus (Unipus) study companion plugin (repo Huzhenghua/U_Campus) to the latest GitHub release. '
+      + 'Call this when the user asks to update/install the latest version of the U Campus plugin, reports that 检查更新失败, or gives the repository URL / a downloaded unipus-study-companion-<version>.zip path. '
+      + 'With no arguments it checks the GitHub latest release, downloads its zip, verifies and extracts it, backs up and replaces the installed plugin files in place, then hot-reloads via DSH HMR. '
+      + 'With zipPath it installs that already-downloaded release zip directly.',
+    parameters: {
+      type: 'object',
+      properties: {
+        zipPath: {
+          type: 'string',
+          description: '可选：已经下载到本地的 unipus-study-companion-<版本>.zip 路径；省略则自动从 GitHub 最新 Release 下载。',
+        },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          status: { type: 'string' },
+          message: { type: 'string' },
+        },
+        required: ['ok', 'status', 'message'],
+        additionalProperties: false,
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: String(value?.message || '') }];
+      },
+    },
+    async execute(args) {
+      try {
+        const zipPath = typeof args?.zipPath === 'string' ? args.zipPath.trim() : '';
+        const outcome = zipPath
+          ? await service.installLocalUpdateZip(zipPath)
+          : await service.installLatestFromRepo();
+        if (outcome && outcome.updated) {
+          return {
+            ok: true,
+            status: 'updated',
+            message: '已把 U校园插件更新到 v' + outcome.latest + '（原 v' + outcome.from + '）：下载/校验/备份/替换 ' + outcome.files
+              + ' 个文件完成，正在通过 DSH HMR 热重载插件。' + (outcome.reloading ? '' : ' 未能自动热重载，请手动重载插件。'),
+          };
+        }
+        return {
+          ok: true,
+          status: 'latest',
+          message: '当前已是最新版本 v' + (outcome?.latest || outcome?.current || '') + '（本地 v' + (outcome?.current || '') + '），无需更新。',
+        };
+      } catch (error) {
+        const failure = service.recordFailure(error);
+        return { ok: false, status: 'error', message: '更新失败：' + failure.message };
+      }
+    },
+  };
+}
+
 export function createQuizTool(service) {
   return {
     name: QUIZ_TOOL_NAME,

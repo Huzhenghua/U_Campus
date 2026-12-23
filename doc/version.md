@@ -1,5 +1,28 @@
 # 版本迭代记录
 
+## 2.30.0 — 2026-12-23
+
+**主题**：修复“检查更新失败”，并新增 AI 对话更新——`unipus_update_plugin` 工具可下载安装最新 Release（或安装本地已下载的 zip）。
+
+### 问题
+
+- **检查更新失败**：在系统代理 / 加速器使用自签证书的环境（例如 Steam++ hosts 加速）下，DSH 的 Node `fetch` 访问 `api.github.com` 报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`（`fetch failed`）→ 面板一直显示“自动检查更新失败”，没有更新入口，用户只能手动去 GitHub 下载 zip。
+- **下载了却没装进 harness**：手动从仓库 Release 下载的 `unipus-study-companion-<版本>.zip` 只落在电脑上；README 只写“在 DSH 中安装/更新插件后重启”，实际没有可用的安装入口（插件不在 npm，`plugin_manager` 无法直接装）。
+
+### 修复
+
+- `lib/update.mjs` 新增 `isCertificateError` / `insecureGet` / `fetchUrlBuffer`：仍先用正常 `fetch`；**只有遇到证书类错误**（`UNABLE_TO_VERIFY_LEAF_SIGNATURE`、`SELF_SIGNED_CERT_IN_CHAIN` 等）才回退到原生 `https` 请求（`rejectUnauthorized:false`，自动跟随重定向）。仅用于 GitHub 更新源；下载的 zip 仍有大小、ZIP 结构、版本号校验。`fetchLatestRelease`、`fetchLatestReleaseViaPage`、`downloadReleaseZip` 全部改用它。
+- `lib/companion.js`：把 `installUpdate()` 的解压→校验→备份→替换→HMR 热重载部分抽成可复用的 `applyUpdateZip()`；`installUpdate()` 增加 `E_UPDATE_CHECK` 报错透传。
+- 新增 DSH 工具 **`unipus_update_plugin`**（`lib/dsh-tool.mjs` 的 `createUpdateTool`，在 `index.js` 注册）：用户对 AI 说“更新 U校园插件”即可：
+  - 不带参数 → `installLatestFromRepo()`：检查 GitHub 最新 Release → 下载 zip → 解压校验 → 备份并原地替换已安装插件文件 → 通过 DSH HMR 热重载（无需手动重启）。
+  - 带 `zipPath` → `installLocalUpdateZip(zipPath)`：直接安装已经从仓库 Release 页面下载到本地的 release zip。
+- 客户端“检查更新失败”的提示补充：也可以直接对 AI 说“更新 U校园插件”自动下载并安装。
+
+### 测试
+
+- `node tests/unit.mjs`：36 passed / 0 failed；语法检查通过。
+- 实测：用 DSH 的 Node 复现出 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，修复后 `fetchLatestRelease` 成功拿到 2.29.0 与 asset 信息；下载真实 release zip（139260 字节）→ 解压 → 临时插件目录 `installUpdate()` 成功（28 个文件、reload hook 被调用 1 次）。
+
 ## 2.29.0 — 2026-12-23
 
 **主题**：修复“未满分重做”在 DSH 桥接（`unipus_answer_quiz`）路径下未满分题被无限重发的问题。

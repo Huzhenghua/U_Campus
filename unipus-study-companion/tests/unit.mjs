@@ -936,6 +936,24 @@ test('update checker compares versions, picks the release zip, and is wired to t
   }
 });
 
+test('AI update tool + TLS-fallback fetch: repo-based install is exposed to the DSH AI', () => {
+  const here = new URL('.', import.meta.url);
+  const tool = fs.readFileSync(fileURLToPath(new URL('../lib/dsh-tool.mjs', here)), 'utf8');
+  for (const token of ['unipus_update_plugin', 'createUpdateTool', 'installLatestFromRepo', 'installLocalUpdateZip', 'zipPath']) {
+    assert.ok(tool.includes(token), 'AI update tool must be complete: ' + token);
+  }
+  const index = fs.readFileSync(fileURLToPath(new URL('../index.js', here)), 'utf8');
+  assert.ok(index.includes('createUpdateTool'), 'index.js must register the AI update tool');
+  const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
+  for (const token of ['installLatestFromRepo', 'installLocalUpdateZip', 'applyUpdateZip', 'E_UPDATE_CHECK']) {
+    assert.ok(companion.includes(token), 'companion must expose repo/local AI update entry: ' + token);
+  }
+  const updateLib = fs.readFileSync(fileURLToPath(new URL('../lib/update.mjs', here)), 'utf8');
+  for (const token of ['isCertificateError', 'insecureGet', 'fetchUrlBuffer', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']) {
+    assert.ok(updateLib.includes(token), 'update fetch must fall back on certificate errors: ' + token);
+  }
+});
+
 test('auto-update zip helpers extract the release package, locate its root, and copy over an install', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ucp-update-test-'));
   try {

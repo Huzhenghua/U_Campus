@@ -314,37 +314,74 @@ export class CompanionService {
   async installUpdate() {
     if (this.update.installing) throw new CompanionError('E_UPDATE_BUSY', '已有更新正在进行，请稍候。');
     if (!this.update.available) await this.maybeCheckUpdate(true);
+    if (this.update.error) throw new CompanionError('E_UPDATE_CHECK', '检查更新失败：' + this.update.error);
     if (!this.update.available) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
     const from = this.update.current;
     const latest = this.update.latest;
     if (compareVersions(latest, from) <= 0) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
     const zipName = this.update.zipName || `unipus-study-companion-${latest}.zip`;
     const zipPath = path.join(this.dataDir, 'updates', zipName);
-    const stagingDir = path.join(this.dataDir, 'updates', `staging-${latest}`);
-    const pluginRoot = this.pluginRoot;
     this.update.installing = true;
     try {
       await downloadReleaseZip([this.update.assetApiUrl, this.update.downloadUrl], zipPath, {
         expectedSize: this.update.assetSize || 0,
       });
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-      extractZip(zipPath, stagingDir);
-      const stagedRoot = findPackageRoot(stagingDir);
-      if (!stagedRoot) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：未找到 package.json。');
-      const stagedPkg = JSON.parse(fs.readFileSync(path.join(stagedRoot, 'package.json'), 'utf8'));
-      if (compareVersions(stagedPkg.version, latest) !== 0) {
-        throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包版本不匹配：' + stagedPkg.version);
-      }
-      if (!fs.existsSync(path.join(stagedRoot, 'index.js'))) {
-        throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：缺少 index.js。');
-      }
-      const backupDir = path.join(this.dataDir, 'updates', `backup-${from}-${Date.now()}`);
-      copyDirectory(pluginRoot, backupDir);
-      const copied = copyDirectory(stagedRoot, pluginRoot);
-      this.log('updateInstalled', { version: latest, from, files: copied });
-      const reloading = this.scheduleReloadAfterUpdate();
-      if (!reloading) this.log('updateRestartRequired', { version: latest });
-      return { updated: true, latest, from, files: copied, backup: backupDir, reloading };
+      return await this.applyUpdateZip(zipPath, { from, latest });
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      throw new CompanionError('E_UPDATE_INSTALL', '自动更新失败：' + (error?.message || error));
+    } finally {
+      this.update.installing = false;
+    }
+  }
+
+  // Extract a downloaded release zip, verify it, back up the current plugin, replace files in
+  // place, and schedule DSH's HMR reload. Shared by the panel update button and the AI update tool.
+  async applyUpdateZip(zipPath, { from = this.update.current, latest = this.update.latest } = {}) {
+    if (!zipPath || !fs.existsSync(zipPath)) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '找不到更新包：' + zipPath);
+    const stagingDir = path.join(this.dataDir, 'updates', `staging-${latest || 'current'}`);
+    const pluginRoot = this.pluginRoot;
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    extractZip(zipPath, stagingDir);
+    const stagedRoot = findPackageRoot(stagingDir);
+    if (!stagedRoot) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：未找到 package.json。');
+    const stagedPkg = JSON.parse(fs.readFileSync(path.join(stagedRoot, 'package.json'), 'utf8'));
+    if (latest && compareVersions(stagedPkg.version, latest) !== 0) {
+      throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包版本不匹配：' + stagedPkg.version);
+    }
+    if (!fs.existsSync(path.join(stagedRoot, 'index.js'))) {
+      throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：缺少 index.js。');
+    }
+    const backupDir = path.join(this.dataDir, 'updates', `backup-${from}-${Date.now()}`);
+    copyDirectory(pluginRoot, backupDir);
+    const copied = copyDirectory(stagedRoot, pluginRoot);
+    const version = String(stagedPkg.version || latest || '');
+    this.log('updateInstalled', { version, from, files: copied });
+    const reloading = this.scheduleReloadAfterUpdate();
+    if (!reloading) this.log('updateRestartRequired', { version });
+    return { updated: true, latest: version, from, files: copied, backup: backupDir, reloading };
+  }
+
+  // 供 DSH 工具 `unipus_update_plugin` 调用：任何对话里的 AI 都可以在用户要求时检查 GitHub 最新
+  // Release、下载并用 applyUpdateZip 原地安装 + 热重载，不需要用户再点面板按钮。
+  async installLatestFromRepo() {
+    this.update.checkedAt = 0;
+    this.update.error = null;
+    await this.maybeCheckUpdate(true);
+    if (this.update.error) throw new CompanionError('E_UPDATE_CHECK', '检查更新失败：' + this.update.error);
+    if (!this.update.available) {
+      return { updated: false, latest: this.update.latest, current: this.update.current };
+    }
+    return await this.installUpdate();
+  }
+
+  // 安装已经下载到本地的 release zip（例如从仓库 Release 页面下载到 Downloads 的文件）。
+  async installLocalUpdateZip(zipPath) {
+    if (this.update.installing) throw new CompanionError('E_UPDATE_BUSY', '已有更新正在进行，请稍候。');
+    this.update.installing = true;
+    try {
+      const resolved = path.resolve(String(zipPath || '').trim());
+      return await this.applyUpdateZip(resolved, { from: this.update.current, latest: '' });
     } catch (error) {
       if (error instanceof CompanionError) throw error;
       throw new CompanionError('E_UPDATE_INSTALL', '自动更新失败：' + (error?.message || error));

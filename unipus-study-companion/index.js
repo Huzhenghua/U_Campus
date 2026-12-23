@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { CompanionService } from './lib/companion.js';
-import { createQuizTool } from './lib/dsh-tool.mjs';
+import { createQuizTool, createUpdateTool } from './lib/dsh-tool.mjs';
 
 export const inject = ['webServer'];
 
@@ -53,6 +53,10 @@ export function apply(ctx, config = {}) {
     subCtx.effect(
       () => subCtx.tools.register(createQuizTool(service)),
       'unipus-study-companion: answer tool',
+    );
+    subCtx.effect(
+      () => subCtx.tools.register(createUpdateTool(service)),
+      'unipus-study-companion: update tool',
     );
   });
 
