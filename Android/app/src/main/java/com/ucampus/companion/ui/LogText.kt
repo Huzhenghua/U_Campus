@@ -24,6 +24,7 @@ object LogText {
     "autoTaskDone" to "任务完成：{name}",
     "autoTaskSkipped" to "任务跳过（未确认完成）：{name}",
     "autoTaskFailed" to "任务异常：{name} {detail}",
+    "autoTaskReload" to "学习页卡在初始化，已刷新重试：{name}",
     "autoAiFailed" to "AI 作答失败：{detail}",
     "autoApplied" to "答案已填入（成功 {applied} 处，失败 {failed} 处）",
     "autoSubmitted" to "已提交：{name}",
@@ -37,6 +38,7 @@ object LogText {
     "autoNeedCourse" to "请先登录并选择课程",
     "autoNeedLogin" to "登录信息缺失，请先在「学习」页完成登录",
     "refreshTasksCalled" to "开始刷新任务目录（ssoId={ssoId}, courseId={courseId}）",
+    "refreshBusy" to "跳过本次刷新：{detail}",
   "tasksLoaded" to "必修任务已刷新：共 {count} 项，待完成 {pending} 项",
     "tasksFailed" to "刷新必修任务失败：{detail}",
   )

@@ -12,8 +12,9 @@ class ConfigStore(context: Context) {
   private val prefs = context.getSharedPreferences("companion", Context.MODE_PRIVATE)
 
   fun loadAi(): AiConfig {
-    val raw = prefs.getString(KEY_AI, null) ?: return AiConfig()
-    return parseAi(raw) ?: AiConfig()
+    // 首次使用/配置损坏时回退到内置匿名免费模型，开箱即可「问 AI」。
+    val raw = prefs.getString(KEY_AI, null) ?: return AiConfig.defaultFree
+    return parseAi(raw) ?: AiConfig.defaultFree
   }
 
   fun saveAi(config: AiConfig) {

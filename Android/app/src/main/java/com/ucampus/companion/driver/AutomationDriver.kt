@@ -10,6 +10,9 @@ interface AutomationDriver {
   /** 打开页面并等待加载结束（超时不抛错，由调用方自行判定）。 */
   suspend fun open(url: String)
 
+  /** 重新加载当前页面（hash 路由已稳定后解卡“程序正在初始化”）。 */
+  suspend fun reload()
+
   /** 在页面上下文执行 JS 表达式，返回可 JSON 序列化的值。 */
   suspend fun evaluate(script: String): String?
 

@@ -157,6 +157,11 @@ class WebViewDriver : AutomationDriver {
     withTimeoutOrNull(PAGE_TIMEOUT_MS) { signal.await() }
   }
 
+  override suspend fun reload() {
+    val view = requireView()
+    withContext(Dispatchers.Main) { view.reload() }
+  }
+
   private fun stripHash(url: String): String = url.substringBefore('#')
 
   override suspend fun evaluate(script: String): String? {

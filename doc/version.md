@@ -147,6 +147,61 @@
 - `node tests/client-contract.mjs`：通过（279 键中英文一致）
 - 真实数据验证：真实 2.23.0 release zip 解压 28 个文件、找到根目录、版本 2.23.0；真实 API：latest 2.23.0、assetSize 132304；API asset 端点下载 132304 字节一致。
 
+## Android 客户端 1.2.1 — 2026-12-23
+
+**主题**：根据真机运行日志修复自动学习任务卡在初始化、并发刷新冲突与停止误报错误。
+
+### 与 1.2.0 的对照
+
+| 项目 | 1.2.0 | 1.2.1 |
+|---|---|---|
+| 打开任务页 | 直接 `open(hash)` 后仅轮询 9s，卡在「程序正在初始化」直接抛错跳过 | 对齐 PC 端 `gotoLeaf`：校验 hash 落到目标任务，卡初始化时在路由稳定后 `reload()` 一次解卡，并重试等待播放器就绪（`waitPlayerReady` 判断主文案长度/加载中） |
+| 打开任务后 | 不处理学习提示弹窗 | 就绪后自动关闭「我知道了/继续」类提示弹窗 |
+| 刷新任务目录 | 任何时机都能并发触发（切 Tab 的 LaunchedEffect → 多份并发 fetch，被自动学习导航打断报 `获取课程目录失败：HTTP 0`） | 互斥串行化；自动学习进行中跳过并记日志 `refreshBusy`；上一次未结束也跳过 |
+| 停止自动学习 | 取消协程被记成 `autoTaskFailed: StandaloneCoroutine was cancelled` | 取消异常不再当作失败，仅记录「自动学习已停止」 |
+| 日志文案 | — | 新增 `autoTaskReload`（学习页卡在初始化，已刷新重试）、`refreshBusy` |
+| 版本号 | versionCode 4 / 1.2.0 | versionCode 5 / 1.2.1 |
+
+### 变更文件
+
+- `driver/AutomationDriver.kt`、`driver/WebViewDriver.kt`：驱动新增 `reload()`。
+- `automation/AutoLoop.kt`：重写 `openTask()`（hash 校验 → 稳定路由 → 卡初始化 reload 解卡 → waitPlayerReady → 关提示弹窗）；新增 `currentLeafPath()`；取消异常不再按失败记录。
+- `automation/CompanionService.kt`：`refreshTasks()` 增加 `Mutex` 串行化与自动学习期间跳过；拆分 `doRefreshTasks()`。
+- `ui/LogText.kt`：新增 `autoTaskReload` / `refreshBusy` 中文文案。
+
+### 验证
+
+- 真机日志原问题：`autoTaskFailed {name=Vocabulary, detail=学习页面一直停在“程序正在初始化”}`、`tasksFailed {detail=获取课程目录失败：HTTP 0}`（多线程并发 3 次）、`autoStopped` 后出现 `StandaloneCoroutine was cancelled`。
+- 1.2.1 安装后真机验证：`loggedIn` → `coursesLoaded {count=1}` → `tasksLoaded {count=162, pending=13}` 正常。
+- 自动学习流程验证受手机锁屏阻塞（无法点按「开始自动学习」），需解锁后复测。
+
+## Android 客户端 1.2.0 — 2026-12-23
+
+**主题**：内置默认匿名免费 AI 配置，开箱即可「问 AI」。
+
+### 与 1.1.1 的对照
+
+| 项目 | 1.1.1 | 1.2.0 |
+|---|---|---|
+| 首次启动 AI 配置 | 空配置（`baseUrl=""`），需手动填 Base URL / API Key / 模型 | 自动使用内置匿名免费配置：`https://api.kilo.ai/api/gateway` + 模型 `kilo-auto/free`，无需 API Key |
+| 调用失败回退 | 无 | 匿名调用失败自动回退到 `https://api.aifreeapikeys.com/v1`（同一模型）；若报模型不可用则读取 `/models` 优先选用带 `free` 的模型重试一次 |
+| 设置页 | 仅「保存配置 / 导入 / 导出」 | 新增「套用默认免费模型」按钮；状态区显示「匿名免费（无需 API Key）」；说明默认模型与回退端点 |
+| 已配置付费 Key 的用户 | 使用自己的配置 | 不变：填写了 API Key 时只用用户配置，不走免费回退 |
+| 版本号 | versionCode 3 / 1.1.1 | versionCode 4 / 1.2.0 |
+
+### 变更文件
+
+- `core/Models.kt`：`AiConfig` 增加 `FREE_MODEL = "kilo-auto/free"`、`FREE_BASE_URL = "https://api.kilo.ai/api/gateway"`、`FREE_BASE_URL_FALLBACK = "https://api.aifreeapikeys.com/v1"`、`FREE_CANDIDATES`、`defaultFree`。
+- `core/ConfigStore.kt`：`loadAi()` 在未保存/解析失败时返回 `AiConfig.defaultFree`。
+- `core/AnswerProvider.kt`：`solve()` 改为按候选列表逐个尝试（用户配置 → 免费网关），失败后自动切换；匿名候选报模型错误时用 `GET {base}/models` 发现可用模型并重试一次。
+- `ui/SettingsScreen.kt`：新增「套用默认免费模型」按钮，状态文案区分「匿名免费」。
+
+### 验证
+
+- `curl` 实测 `POST https://api.kilo.ai/api/gateway/chat/completions`（`model: kilo-auto/free`，无 Authorization）返回 HTTP 200；
+- `https://api.aifreeapikeys.com/v1` 在当前开发网络被 Cloudflare 重置（curl 35），无法直连验证，仅作为匿名回退端点保留；
+- `assembleDebug` + `testDebugUnitTest` 通过，APK 已安装到手机（安装时手机处于锁屏，未能在真机上点按验证「问 AI」）。
+
 ## Android 客户端 1.1.1 — 2026-12-23
 
 **主题**：修复真机「必修进度 0/0、进度与账号不同步」。

@@ -94,6 +94,22 @@ data class AiConfig(
       val uri = java.net.URI(baseUrl.trim())
       if (uri.scheme == null || uri.authority == null) "" else "${uri.scheme}://${uri.authority}"
     }.getOrDefault("")
+
+  companion object {
+    /** 匿名免费模型（无需 API Key）。 */
+    const val FREE_MODEL = "kilo-auto/free"
+    const val FREE_BASE_URL = "https://api.kilo.ai/api/gateway"
+    const val FREE_BASE_URL_FALLBACK = "https://api.aifreeapikeys.com/v1"
+
+    /** 内置匿名免费网关，按优先级排列；调用失败时依次回退。 */
+    val FREE_CANDIDATES: List<AiConfig> = listOf(
+      AiConfig(baseUrl = FREE_BASE_URL, apiKey = "", model = FREE_MODEL),
+      AiConfig(baseUrl = FREE_BASE_URL_FALLBACK, apiKey = "", model = FREE_MODEL),
+    )
+
+    /** 开箱即用的默认配置：主用 kilo 免费网关。 */
+    val defaultFree: AiConfig get() = FREE_CANDIDATES.first()
+  }
 }
 
 /** 客户端整体状态（Compose 直接订阅，等价于 Windows 端 /api/state 的 view()）。 */

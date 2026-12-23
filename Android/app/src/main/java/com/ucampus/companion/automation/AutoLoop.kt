@@ -7,6 +7,7 @@ import com.ucampus.companion.core.PendingQuiz
 import com.ucampus.companion.core.TaskItem
 import com.ucampus.companion.driver.AutomationDriver
 import com.ucampus.companion.driver.PageLib
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +61,12 @@ class AutoLoop(
     )
     onState(state)
     job = scope.launch {
-      runCatching { loop(course, rate, maxMinutes) }.onFailure { error ->
+      try {
+        loop(course, rate, maxMinutes)
+      } catch (cancel: CancellationException) {
+        // 用户点「停止」会取消协程，属于正常停止，不能记成任务失败
+        throw cancel
+      } catch (error: Exception) {
         log("autoTaskFailed", mapOf("name" to "-", "detail" to (error.message ?: "").take(160)), "error")
         state = state.copy(running = false, phase = "failed", detail = error.message ?: "")
         onState(state)
@@ -120,9 +126,14 @@ class AutoLoop(
           mediaDuration = 0.0,
         )
       }
-      val handled = runCatching { processTask(task, rate) }
-        .onFailure { log("autoTaskFailed", mapOf("name" to task.name, "detail" to (it.message ?: "").take(160)), "error") }
-        .getOrNull()
+      val handled = try {
+        processTask(task, rate)
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        log("autoTaskFailed", mapOf("name" to task.name, "detail" to (error.message ?: "").take(160)), "error")
+        null
+      }
 
       val complete = handled ?: Inventory.leafComplete(driver, course, ssoId, task.unit, token, task.id) ?: false
       pending = pending.filterNot { it.id == task.id }
@@ -190,19 +201,78 @@ class AutoLoop(
   /** 打开任务对应的播放器页并等待渲染完成（对应 PC 端 gotoLeaf/openLeaf + waitPlayerReady）。 */
   private suspend fun openTask(task: TaskItem) {
     val course = tutorial ?: error("course missing")
-    driver.open(Inventory.playerUrl(course, task.path))
-    delay(2200)
-    PageLib.inject(driver)
-    repeat(10) {
-      if (stopped) return
-      val snapshot = QuizSolver.snapshot(driver)
-      if (snapshot != null && snapshot.optBoolean("isPlayer") && !snapshot.optBoolean("initializing")) return
-      delay(900)
+    val url = Inventory.playerUrl(course, task.path)
+    driver.open(url)
+    delay(1200)
+    if (currentLeafPath() != task.path) {
+      // 当前页面的路由同步可能覆盖 hash，再导航一次确保落到目标任务
+      driver.open(url)
+      delay(1200)
     }
-    val last = QuizSolver.snapshot(driver)
-    if (last?.optBoolean("initializing") == true) {
+    // 让 SPA 完成 hash 路由切换；过早刷新会被平台重置到 Unit 1 第一个视频
+    delay(2500)
+    PageLib.inject(driver)
+    val quick = QuizSolver.snapshot(driver)
+    if (quick == null || quick.optBoolean("initializing")) {
+      // 平台从裸地址打开时会一直卡在“程序正在初始化”，hash 稳定后强制刷新解卡
+      log("autoTaskReload", mapOf("name" to task.name), "warn")
+      driver.reload()
+      delay(4500)
+    }
+    var snap = waitPlayerReady(30_000)
+    if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
+      if (currentLeafPath() != task.path) {
+        driver.open(url)
+        delay(1800)
+      }
+      if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
+        // 只在路由稳定后再刷新，并重新等待播放器就绪
+        log("autoTaskReload", mapOf("name" to task.name), "warn")
+        driver.reload()
+        delay(4500)
+        snap = waitPlayerReady(30_000)
+      }
+    }
+    if (snap?.optBoolean("initializing") == true) {
       throw IllegalStateException("学习页面一直停在“程序正在初始化”")
     }
+    // 部分学习提示弹窗会在正文渲染后稍晚出现
+    delay(1200)
+    repeat(4) {
+      if (stopped) return
+      val current = QuizSolver.snapshot(driver) ?: return@repeat
+      if (!current.optBoolean("noticeVisible")) return@repeat
+      QuizSolver.dismissNotice(driver)
+      delay(700)
+    }
+  }
+
+  /** 等待播放器真正就绪（与 PC 端 waitPlayerReady 判定一致）。 */
+  private suspend fun waitPlayerReady(timeoutMs: Long): JSONObject? {
+    val started = System.currentTimeMillis()
+    var last: JSONObject? = null
+    while (!stopped && System.currentTimeMillis() - started < timeoutMs) {
+      runCatching { PageLib.inject(driver) }
+      val snap = QuizSolver.snapshot(driver)
+      if (snap != null) {
+        last = snap
+        val mainText = snap.optString("mainText", "")
+        val loadingTail = mainText == "加载中" || mainText.endsWith("加载中")
+        if (snap.optBoolean("isPlayer") && !snap.optBoolean("initializing") &&
+          mainText.length > 80 && !loadingTail
+        ) return snap
+      }
+      delay(700)
+    }
+    return last
+  }
+
+  /** 当前 hash 里 /courseware/ 之后的叶子路径（与 PC 端 currentLeafPath 一致）。 */
+  private suspend fun currentLeafPath(): String {
+    val hash = runCatching { driver.evaluate("location.hash || ''") }.getOrNull().orEmpty()
+    if (!hash.contains("/courseware/")) return ""
+    val raw = hash.substringAfterLast("/courseware/").substringBefore('?').substringBefore('#')
+    return runCatching { android.net.Uri.decode(raw) }.getOrDefault(raw)
   }
 
   /** 视频/音频监护：0.5~1s 轮询，末尾随机 1-4s 快进，卡住自动续播。 */

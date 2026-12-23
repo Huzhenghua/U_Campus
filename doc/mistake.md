@@ -28,6 +28,58 @@
 | 20 | 2026-12-23 | `Android/.../AutoLoop.kt` 等 | 移植自动学习时的 3 个 Kotlin 编译错误（构造器歧义/函数类型无默认参数/可空 receiver） | 已解决 |
 | 21 | 2026-12-23 | `Android/.../WebViewDriver.kt` / `CompanionService.kt` | 必修进度显示 0/0，账号状态与进度不同步（WebView 跨线程、Authorization 格式、Cookie 域） | 已解决 |
 | 22 | 2026-12-23 | `Android/.../WebViewDriver.kt` | 真机学习页陷入 SSO 跳转循环，读不到 `x-annotator-auth-token` → 进度仍 0/0（Android UA 走手机端分支） | 已解决 |
+| 23 | 2026-12-23 | `Android/.../AnswerProvider.kt` | 编译报错 `Missing return statement`（`attempt()` 的 try 表达式未 return） | 已解决 |
+| 24 | 2026-12-23 | `Android/.../AutoLoop.kt` | 自动学习任务报 `学习页面一直停在“程序正在初始化”`（打开 hash 后未 reload 解卡） | 已解决 |
+| 25 | 2026-12-23 | `Android/.../CompanionService.kt` | 日志 `tasksFailed 获取课程目录失败：HTTP 0`（切换 Tab/停止时并发刷新同一 WebView，fetch 被导航打断） | 已解决 |
+| 26 | 2026-12-23 | `Android/.../AutoLoop.kt` | 停止自动学习后误报 `autoTaskFailed: StandaloneCoroutine was cancelled`（取消异常被当失败） | 已解决 |
+
+## #26 停止自动学习后误报 StandaloneCoroutine was cancelled
+
+**现象**：点「停止」后日志出现 `autoTaskFailed {name=Task 3, detail=StandaloneCoroutine was cancelled}` 与 `autoTaskFailed {name=-, ...}`。
+
+**原因**：`stop()` 取消协程，`runCatching` 把 `CancellationException` 当成普通异常记录。
+
+**修复**：`AutoLoop.start()` 与任务处理分支显式捕获 `CancellationException` 并重新抛出，不再记为失败。
+
+**状态**：已解决
+
+---
+
+## #25 刷新任务目录报 HTTP 0（并发刷新同一 WebView）
+
+**现象**：运行日志中 `tasksFailed {detail=获取课程目录失败：HTTP 0}`，同一时刻多线程同时打 `refreshTasksCalled` / `capturePlayerAuth`。
+
+**原因**：界面切 Tab 的 `LaunchedEffect`、选课、自动学习等会并发调用 `refreshTasks()`，多次 `inspectCourse` 共用同一 WebView 并发 fetch，且与自动学习打开任务页的 `open()` 导航互相打断，JS fetch 抛出 → status=0。
+
+**修复**：`CompanionService` 增加 `refreshMutex`，刷新任务目录互斥串行；自动学习进行中跳过刷新并记录 `refreshBusy`；上一次刷新未结束也跳过。
+
+**状态**：已解决
+
+---
+
+## #24 自动学习任务卡在“程序正在初始化”
+
+**现象**：`autoTaskFailed {name=Vocabulary, detail=学习页面一直停在“程序正在初始化”}`，随后任务被跳过。
+
+**原因**：`AutoLoop.openTask()` 直接 `open(hash URL)` 后只轮询 9s，没有 PC 端 `gotoLeaf` 的“路由稳定后 reload 解卡”逻辑，平台从裸地址/旧页面切 hash 时可能一直处于初始化态。
+
+**修复**：`AutomationDriver`/`WebViewDriver` 新增 `reload()`；`openTask()` 对齐 PC 端：校验 `location.hash` 落到目标任务 → 等待 SPA 路由稳定 → 若 `initializing` 则 reload 后再等（`waitPlayerReady`）→ 关闭学习提示弹窗。日志新增 `autoTaskReload`。
+
+**状态**：已解决（代码+编译+安装完成，自动学习点按复测因手机锁屏未能执行）
+
+---
+
+## #23 Kotlin 编译错误 Missing return statement
+
+**现象**：拆分 `OpenAICompatibleProvider.solve()` 为 `attempt()` 后编译报 `AnswerProvider.kt:119:3 Missing return statement`。
+
+**原因**：`attempt()` 用 `try { ... } catch { ... } finally { ... }` 作为函数体最后表达式，Kotlin 不会把它当作返回值（`solve()` 里有 `return@withContext` 才没暴露）。
+
+**修复**：`attempt()` 改为 `return try { ... } catch ... finally ...`。
+
+**状态**：已解决
+
+---
 
 ## #22 真机学习页陷入 SSO 跳转循环，读不到 `x-annotator-auth-token`（UA 分支）
 

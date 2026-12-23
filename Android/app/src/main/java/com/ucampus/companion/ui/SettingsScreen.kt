@@ -99,8 +99,17 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
             OutlinedButton(onClick = { showImport = true }) { Text("导入 ai.json") }
             OutlinedButton(onClick = { showExport = true }) { Text("导出") }
           }
+          OutlinedButton(onClick = {
+            val free = AiConfig.defaultFree
+            baseUrl = free.baseUrl
+            apiKey = free.apiKey
+            model = free.model
+            temperature = free.temperature.toString()
+            vm.saveAiConfig(free)
+          }) { Text("套用默认免费模型") }
           Text(
-            "配置保存在本机，格式与 Windows 端 data/ai.json 完全一致，可直接互相粘贴。",
+            "默认使用匿名免费模型 ${AiConfig.FREE_MODEL}（${AiConfig.FREE_BASE_URL}，无需 API Key），" +
+              "失败时自动回退到 ${AiConfig.FREE_BASE_URL_FALLBACK}。配置保存在本机，格式与 Windows 端 data/ai.json 一致。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -114,7 +123,7 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
           Text(
             if (state.aiConfig.configured) {
               "Provider：openai 兼容 · 模型 ${state.aiConfig.model} · 端点 ${state.aiConfig.baseUrlOrigin}" +
-                if (state.aiConfig.apiKey.isNotBlank()) " · 已设 API Key" else ""
+                if (state.aiConfig.apiKey.isNotBlank()) " · 已设 API Key" else " · 匿名免费（无需 API Key）"
             } else {
               "尚未配置（未配置时「问 AI」不可用，其它功能不受影响）"
             },

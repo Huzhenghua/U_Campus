@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import org.json.JSONObject
 
 /**
@@ -40,6 +41,8 @@ class CompanionService(
   private var authJwt: String = ""
   private var userSsoId: String = ""
   private var userSchoolId: String = "0"
+  /** 刷新任务目录串行化：避免页面切换时多次并发刷新共用同一个 WebView（fetch 被导航打断 → HTTP 0）。 */
+  private val refreshMutex = Mutex()
 
   private val autoLoop = AutoLoop(
     driver = driver,
@@ -197,51 +200,69 @@ class CompanionService(
 
   /** 只刷新任务目录（不启动自动学习），用于界面上的「刷新进度」。 */
   fun refreshTasks() {
+    if (autoLoop.running) {
+      // 自动学习期间播放器正在切换任务页，此时刷新会打开/打断当前页面导致 fetch 失败
+      log("refreshBusy", mapOf("detail" to "自动学习进行中"), "warn")
+      return
+    }
+    if (!refreshMutex.tryLock()) {
+      // 上一次刷新还没结束（例如切换页面重复触发），直接跳过避免并发冲突
+      log("refreshBusy", mapOf("detail" to "上一次刷新尚未结束"), "warn")
+      return
+    }
     scope.launch {
-      log("refreshTasksCalled", mapOf("ssoId" to userSsoId, "courseId" to _state.value.selectedCourseId))
-      // 先重新检测登录态，确保 userSsoId 是当前账号的，防止进度跟账号不同步
-      val info = detectUserInfo()
-      if (info == null) {
-        log("loginAwaiting")
-        _state.update { it.copy(loggedIn = false) }
-        return@launch
+      try {
+        doRefreshTasks()
+      } finally {
+        refreshMutex.unlock()
       }
-      val newSsoId = info.optString("ssoId", "")
-      if (userSsoId.isNotBlank() && newSsoId != userSsoId) {
-        // 账号已切换，清空旧数据
-        _state.update { it.copy(tasks = emptyList(), pendingQuiz = null, selectedCourseId = "", courses = emptyList()) }
-        // 播放器会话凭据属于旧账号，必须一起清掉，否则会用旧 token 读进度
-        driver.clearPlayerAuth()
-        log("accountSwitched", mapOf("oldSsoId" to userSsoId, "newSsoId" to newSsoId))
-      }
-      userSsoId = newSsoId
-      userSchoolId = info.optString("schoolId", info.optString("school", "0")).ifBlank { "0" }
-      _state.update {
-        it.copy(
-          loggedIn = true,
-          awaitingLogin = false,
-          userName = info.optString("name", ""),
-          userSchool = info.optString("schName", ""),
-        )
-      }
+    }
+  }
 
-      val course = _state.value.courses.firstOrNull { it.id == _state.value.selectedCourseId }
-      if (course == null) {
-        log("autoNeedCourse", tone = "warn")
-        return@launch
-      }
-      if (userSsoId.isBlank()) {
-        log("autoNeedLogin", tone = "warn")
-        return@launch
-      }
-      runCatching {
-        inspectCourse(course)
-      }.onSuccess { tasks ->
-        _state.update { it.copy(tasks = tasks) }
-        log("tasksLoaded", mapOf("count" to tasks.size.toString(), "pending" to tasks.count { task -> !task.complete }.toString()))
-      }.onFailure { error ->
-        log("tasksFailed", mapOf("detail" to (error.message ?: "").take(140)), "error")
-      }
+  private suspend fun doRefreshTasks() {
+    log("refreshTasksCalled", mapOf("ssoId" to userSsoId, "courseId" to _state.value.selectedCourseId))
+    // 先重新检测登录态，确保 userSsoId 是当前账号的，防止进度跟账号不同步
+    val info = detectUserInfo()
+    if (info == null) {
+      log("loginAwaiting")
+      _state.update { it.copy(loggedIn = false) }
+      return
+    }
+    val newSsoId = info.optString("ssoId", "")
+    if (userSsoId.isNotBlank() && newSsoId != userSsoId) {
+      // 账号已切换，清空旧数据
+      _state.update { it.copy(tasks = emptyList(), pendingQuiz = null, selectedCourseId = "", courses = emptyList()) }
+      // 播放器会话凭据属于旧账号，必须一起清掉，否则会用旧 token 读进度
+      driver.clearPlayerAuth()
+      log("accountSwitched", mapOf("oldSsoId" to userSsoId, "newSsoId" to newSsoId))
+    }
+    userSsoId = newSsoId
+    userSchoolId = info.optString("schoolId", info.optString("school", "0")).ifBlank { "0" }
+    _state.update {
+      it.copy(
+        loggedIn = true,
+        awaitingLogin = false,
+        userName = info.optString("name", ""),
+        userSchool = info.optString("schName", ""),
+      )
+    }
+
+    val course = _state.value.courses.firstOrNull { it.id == _state.value.selectedCourseId }
+    if (course == null) {
+      log("autoNeedCourse", tone = "warn")
+      return
+    }
+    if (userSsoId.isBlank()) {
+      log("autoNeedLogin", tone = "warn")
+      return
+    }
+    runCatching {
+      inspectCourse(course)
+    }.onSuccess { tasks ->
+      _state.update { it.copy(tasks = tasks) }
+      log("tasksLoaded", mapOf("count" to tasks.size.toString(), "pending" to tasks.count { task -> !task.complete }.toString()))
+    }.onFailure { error ->
+      log("tasksFailed", mapOf("detail" to (error.message ?: "").take(140)), "error")
     }
   }
 

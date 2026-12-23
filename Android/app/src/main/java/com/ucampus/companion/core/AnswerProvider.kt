@@ -34,9 +34,42 @@ class OpenAICompatibleProvider(private val configProvider: () -> AiConfig) : Ans
 
   override suspend fun solve(questionText: String): AnswerResult = withContext(Dispatchers.IO) {
     val config = configProvider()
-    if (!config.configured) {
+    val candidates = candidateConfigs(config)
+    if (candidates.isEmpty()) {
       return@withContext AnswerResult(false, error = "未配置 AI Provider（缺少 Base URL 或模型）")
     }
+    var lastError = ""
+    for (candidate in candidates) {
+      val first = attempt(candidate, questionText)
+      if (first.ok) return@withContext first
+      lastError = first.error
+      // 兼容性兜底：备用网关可能不识别 kilo-auto/free，从 /models 里挑一个可用模型再试一次
+      if (lastError.contains("model", ignoreCase = true)) {
+        val discovered = discoverModel(candidate)
+        if (discovered != null && discovered != candidate.model) {
+          val retry = attempt(candidate.copy(model = discovered), questionText)
+          if (retry.ok) return@withContext retry
+          lastError = retry.error
+        }
+      }
+    }
+    AnswerResult(false, error = lastError)
+  }
+
+  /** 配置了 API Key 时只用用户配置；匿名时按「用户配置 → 内置免费网关」顺序回退。 */
+  private fun candidateConfigs(config: AiConfig): List<AiConfig> {
+    if (config.apiKey.isNotBlank()) return if (config.configured) listOf(config) else emptyList()
+    val list = mutableListOf<AiConfig>()
+    if (config.configured) list.add(config)
+    for (free in AiConfig.FREE_CANDIDATES) {
+      if (list.none { it.baseUrl.trim().trimEnd('/').equals(free.baseUrl.trim().trimEnd('/'), ignoreCase = true) }) {
+        list.add(free)
+      }
+    }
+    return list
+  }
+
+  private fun attempt(config: AiConfig, questionText: String): AnswerResult {
     val endpoint = config.baseUrl.trim().trimEnd('/') + "/chat/completions"
     val body = JSONObject()
       .put("model", config.model.trim())
@@ -48,7 +81,7 @@ class OpenAICompatibleProvider(private val configProvider: () -> AiConfig) : Ans
       })
 
     var connection: HttpURLConnection? = null
-    try {
+    return try {
       connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 20000
@@ -65,7 +98,7 @@ class OpenAICompatibleProvider(private val configProvider: () -> AiConfig) : Ans
       val stream = if (status in 200..299) connection.inputStream else connection.errorStream
       val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
       if (status !in 200..299) {
-        return@withContext AnswerResult(false, error = "HTTP $status：" + text.take(300))
+        return AnswerResult(false, error = "HTTP $status：" + text.take(300))
       }
       val content = JSONObject(text)
         .optJSONArray("choices")
@@ -75,11 +108,36 @@ class OpenAICompatibleProvider(private val configProvider: () -> AiConfig) : Ans
         .orEmpty()
       val json = extractJsonObject(content)
       if (json.isNullOrBlank()) {
-        return@withContext AnswerResult(false, error = "AI 返回内容无法解析为 JSON：" + content.take(200))
+        return AnswerResult(false, error = "AI 返回内容无法解析为 JSON：" + content.take(200))
       }
       AnswerResult(true, json = json)
     } catch (error: Exception) {
       AnswerResult(false, error = error.message ?: error.javaClass.simpleName)
+    } finally {
+      connection?.disconnect()
+    }
+  }
+
+  /** 读取 /models 列表，优先挑带 free 的模型。 */
+  private fun discoverModel(config: AiConfig): String? {
+    var connection: HttpURLConnection? = null
+    return try {
+      val endpoint = config.baseUrl.trim().trimEnd('/') + "/models"
+      connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 15000
+        readTimeout = 20000
+        setRequestProperty("Accept", "application/json")
+      }
+      if (connection.responseCode !in 200..299) return null
+      val text = connection.inputStream.bufferedReader().use(BufferedReader::readText)
+      val data = JSONObject(text).optJSONArray("data") ?: return null
+      val ids = (0 until data.length()).mapNotNull { index ->
+        data.optJSONObject(index)?.optString("id")?.takeIf { it.isNotBlank() }
+      }
+      ids.firstOrNull { it.contains("free", ignoreCase = true) } ?: ids.firstOrNull()
+    } catch (_: Exception) {
+      null
     } finally {
       connection?.disconnect()
     }
