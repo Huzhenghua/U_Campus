@@ -132,3 +132,18 @@
   2. 重查失败时保留上一次成功检查的 `available/latest`（不清掉已知的新版本提示）；首次检查即失败则记录 error 并在面板显示失败提示条。
   3. 面板新增“检查更新”按钮（课程摘要操作行 + 失败提示条内），调用 `update/check`（force），auto/刷课时运行中也可点（在白名单内）。
   4. 用 mock Release 服务验证 14 项断言：构造函数自动触发且仅 1 次、成功 TTL 挡重复、force 立即重查、失败保留上次结果、10 分钟后自动重试、恢复后回到长缓存、禁用开关生效；真实 GitHub API 验证版本一致时不误报。
+## #14 自动更新频繁失败：只走 github.com 下载、旧 zip 无校验、下载后还需手动安装
+
+- **现象**：面板经常提示更新检查失败；点“点击更新”后下载失败/卡住；即使下载成功，还要手动去 DSH 插件页用 zip 更新并重启，用户反馈“经常出 bug，导致不能自动更新”。
+- **原因**：
+  1. `downloadReleaseZip` 只请求 `browser_download_url`（github.com 不稳定），无重试；
+  2. `openUpdate` 只要目标文件存在且 size>0 就跳过下载（残包会被永久复用）；下载直接写最终路径；
+  3. 没有 zip 完整性 / 大小 / 版本校验；
+  4. 下载后没有安装动作（只 reveal 文件），不算自动更新；
+  5. 更新检查只有 api.github.com 一条路。
+- **解决**（2.24.0）：
+  1. 下载：GitHub API asset 端点优先 + browser 下载 URL 回退；每个 URL 重试 2 次；assetSize 校验；ZIP 头/EOCD 校验；`.part` 原子写入；不再复用旧 zip。
+  2. 新增 `extractZip` / `findPackageRoot` / `copyDirectory`；`installUpdate()` 校验版本后备份并原地替换，再调用 `hmr.reconcileProfile()` 热重载（`ctx.get('hmr')`，`runExclusive`）。
+  3. 面板“点击更新”改调 `update/install`（自动更新），新增 `installing` 状态与对应文案。
+  4. 更新检查重试 + github releases/latest 页面回退（解析 302 后的 tag）。
+  5. 测试 34 项通过；真实 2.23.0 zip 解压/定位/下载验证通过。

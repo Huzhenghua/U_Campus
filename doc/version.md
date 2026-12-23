@@ -1,5 +1,37 @@
 # 版本迭代记录
 
+## 2.24.0 — 2026-12-23
+
+**主题**：真正的自动更新——修复下载/检查不稳定导致的频繁失败，把“点击更新”升级为 下载→校验→解压→备份→原地替换→HMR 热重载（无需手动装 zip / 重启）。
+
+### 问题（为什么总是“不能自动更新”）
+
+- “点击更新”下载用 `browser_download_url`（github.com），该域名经常访问不了/超时；失败后只打开 Release 页面，实际没更新。
+- 旧 zip 只要“文件存在且 size>0”就直接复用；下载又直接写最终路径，中断会留下残包，之后每次都被当成已下载。
+- 没有 zip 完整性 / 大小 / 版本校验，残缺包也照样算“成功”。
+- 下载完还要手动去 DSH 插件页装 zip、完整重启，流程经常卡住。
+- 更新检查只请求 `api.github.com`，偶发失败后只能等 10 分钟 TTL。
+
+### 修复
+
+- `lib/update.mjs`
+  - `parseRelease` 保留 `assetApiUrl`（GitHub API asset 端点，`Accept: application/octet-stream`）、`assetSize`、`assetDigest`。
+  - `downloadReleaseZip` 支持 URL 列表：优先 API asset 端点，失败回退 `browser_download_url`；每个 URL 重试 2 次；校验 HTTP 状态、非空、`assetSize` 一致、ZIP 头 + EOCD；先写 `.part` 再原子 rename；**不再复用旧 zip**。
+  - 新增 `readZipEntries` / `extractZip`（纯 Node zlib 解析中央目录，支持 stored/deflate，防路径穿越）、`findPackageRoot`（按 `@local/unipus-study-companion` 校验 package.json）、`copyDirectory`。
+  - `fetchLatestRelease` 失败重试 1 次（1.2s 间隔）；仍失败则回退 `github.com/.../releases/latest`（跟随 302 从最终 URL 解析 tag，构造下载地址）。自定义 `DSH_UNIPUS_UPDATE_URL` 不触发回退。
+- `lib/companion.js`
+  - 新增 `installUpdate()`：下载 → 解压 → 校验 `package.json` 版本 === latest 且含 `index.js` → 备份到 `<dataDir>/updates/backup-<from>-<ts>/` → `copyDirectory` 覆盖插件目录 → 700ms 后调用 reload hook（`hmr.runExclusive(() => hmr.reconcileProfile())`）热重载。
+  - 新 action `update/install`（也在 auto/刷课时白名单内）；`publicUpdate()` 增加 `installing`；`dispose()` 清理 reload 定时器。
+- `index.js`：通过 `ctx.get('hmr')` 把 `reconcileProfile` 接成 reload hook。
+- `client.js`：更新横幅按钮改调 `update/install`，新增 `updateInstalling`、`log.updateInstalled`、`log.updateRestartRequired`、`error.E_UPDATE_BUSY / E_UPDATE_BAD_PACKAGE / E_UPDATE_INSTALL`。
+
+### 测试
+
+- `node --check`（index.js、lib/update.mjs、lib/companion.js、client.js、tests/unit.mjs）：通过
+- `node tests/unit.mjs`：34 passed / 0 failed（新增 zip 解压 / 找包根 / 复制 1 项）
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+- 真实数据验证：真实 2.23.0 release zip 解压 28 个文件、找到根目录、版本 2.23.0；真实 API：latest 2.23.0、assetSize 132304；API asset 端点下载 132304 字节一致。
+
 ## 2.23.0 — 2026-12-23
 
 **主题**：修复自动更新检查的触发可靠性：失败短重试 + 面板手动检查入口。

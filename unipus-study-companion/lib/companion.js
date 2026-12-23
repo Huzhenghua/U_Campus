@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { configureHome, findEdge, openTab, browserStatus, closeBrowser } from './browser.mjs';
 import { checkAppSession, fetchCourses, isBrowserRunning } from './app.mjs';
@@ -28,8 +29,11 @@ import {
   UPDATE_CHECK_TTL_MS,
   UPDATE_RETRY_MS,
   compareVersions,
+  copyDirectory,
   downloadReleaseZip,
+  extractZip,
   fetchLatestRelease,
+  findPackageRoot,
   openExternalUrl,
   readCurrentVersion,
   revealFileInFolder,
@@ -42,8 +46,8 @@ import { formatQuizPrompt } from './dsh-tool.mjs';
 
 const ROUTE_PREFIX = '/plugins/unipus-study-companion/api';
 const APP_HOME = 'https://uai.unipus.cn/app/home';
-const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel', 'update/check', 'update/open', 'update/dismiss']);
-const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close', 'update/check', 'update/open', 'update/dismiss']);
+const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel', 'update/check', 'update/open', 'update/install', 'update/dismiss']);
+const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close', 'update/check', 'update/open', 'update/install', 'update/dismiss']);
 
 function formatSpan(totalSeconds) {
   const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -162,9 +166,15 @@ function publicTask(task) {
 }
 
 export class CompanionService {
-  constructor({ dataDir }) {
+  constructor({ dataDir, reload = null, pluginRoot = null }) {
     configureHome(dataDir);
     this.dataDir = dataDir;
+    // Directory holding the installed bundle (package.json, lib/, ...). Injectable for tests.
+    this.pluginRoot = pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    // Called after an in-place update replaced the plugin files: the host hot-reloads the bundle
+    // (DSH hmr.reconcileProfile). Absent in tests / hosts without HMR.
+    this.reloadHook = typeof reload === 'function' ? reload : null;
+    this.reloadTimer = null;
     this.queue = Promise.resolve();
     this.auth = null; // kept in memory only; never returned to the Client or logged
     this.user = null;
@@ -208,6 +218,9 @@ export class CompanionService {
       publishedAt: null,
       checkedAt: 0,
       checking: false,
+      installing: false,
+      assetApiUrl: '',
+      assetSize: 0,
       error: null,
       dismissedVersion: '',
       loggedVersion: '',
@@ -226,6 +239,7 @@ export class CompanionService {
       zipName: u.zipName,
       checkedAt: u.checkedAt,
       checking: Boolean(u.checking),
+      installing: Boolean(u.installing),
       dismissed: Boolean(u.dismissedVersion && u.dismissedVersion === u.latest),
       error: u.error || null,
     };
@@ -293,6 +307,61 @@ export class CompanionService {
 
   dismissUpdate() {
     this.update.dismissedVersion = this.update.latest || '';
+  }
+
+  // True one-click auto-update: download -> verify -> extract -> backup -> replace files in the
+  // installed plugin directory -> ask DSH's HMR service to reload the running bundle.
+  async installUpdate() {
+    if (this.update.installing) throw new CompanionError('E_UPDATE_BUSY', '已有更新正在进行，请稍候。');
+    if (!this.update.available) await this.maybeCheckUpdate(true);
+    if (!this.update.available) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
+    const from = this.update.current;
+    const latest = this.update.latest;
+    if (compareVersions(latest, from) <= 0) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
+    const zipName = this.update.zipName || `unipus-study-companion-${latest}.zip`;
+    const zipPath = path.join(this.dataDir, 'updates', zipName);
+    const stagingDir = path.join(this.dataDir, 'updates', `staging-${latest}`);
+    const pluginRoot = this.pluginRoot;
+    this.update.installing = true;
+    try {
+      await downloadReleaseZip([this.update.assetApiUrl, this.update.downloadUrl], zipPath, {
+        expectedSize: this.update.assetSize || 0,
+      });
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      extractZip(zipPath, stagingDir);
+      const stagedRoot = findPackageRoot(stagingDir);
+      if (!stagedRoot) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：未找到 package.json。');
+      const stagedPkg = JSON.parse(fs.readFileSync(path.join(stagedRoot, 'package.json'), 'utf8'));
+      if (compareVersions(stagedPkg.version, latest) !== 0) {
+        throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包版本不匹配：' + stagedPkg.version);
+      }
+      if (!fs.existsSync(path.join(stagedRoot, 'index.js'))) {
+        throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：缺少 index.js。');
+      }
+      const backupDir = path.join(this.dataDir, 'updates', `backup-${from}-${Date.now()}`);
+      copyDirectory(pluginRoot, backupDir);
+      const copied = copyDirectory(stagedRoot, pluginRoot);
+      this.log('updateInstalled', { version: latest, from, files: copied });
+      const reloading = this.scheduleReloadAfterUpdate();
+      if (!reloading) this.log('updateRestartRequired', { version: latest });
+      return { updated: true, latest, from, files: copied, backup: backupDir, reloading };
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      throw new CompanionError('E_UPDATE_INSTALL', '自动更新失败：' + (error?.message || error));
+    } finally {
+      this.update.installing = false;
+    }
+  }
+
+  scheduleReloadAfterUpdate() {
+    if (!this.reloadHook) return false;
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = null;
+      try { this.reloadHook(); } catch { /* host decides */ }
+    }, 700);
+    if (this.reloadTimer.unref) this.reloadTimer.unref();
+    return true;
   }
 
   clearDshWaitTimer() {
@@ -1567,6 +1636,7 @@ export class CompanionService {
         case 'browser/close': await this.closeManagedBrowser(); break;
         case 'update/check': await this.maybeCheckUpdate(true); break;
         case 'update/open': await this.openUpdate(); break;
+        case 'update/install': await this.installUpdate(); break;
         case 'update/dismiss': this.dismissUpdate(); break;
         default: throw new CompanionError('E_UNKNOWN_ACTION', '未知操作。');
       }
@@ -1630,6 +1700,10 @@ export class CompanionService {
 
   dispose() {
     this.disposed = true;
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+      this.reloadTimer = null;
+    }
     this.clearDshWaitTimer();
     this.auto.stopRequested = true;
     if (this.hours) {

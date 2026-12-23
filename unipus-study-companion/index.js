@@ -15,7 +15,22 @@ export function apply(ctx, config = {}) {
   const dataDir = typeof config.dataDir === 'string' && config.dataDir.trim()
     ? path.resolve(config.dataDir.trim())
     : defaultDataDir();
-  const service = new CompanionService({ dataDir });
+  // After an in-place auto-update the plugin asks DSH's HMR service to reconcile the profile:
+  // it detects the changed files and restarts the bundle with the new code (no manual restart).
+  const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : undefined;
+  const reload = hmr && typeof hmr.reconcileProfile === 'function'
+    ? () => {
+      const run = () => hmr.reconcileProfile();
+      try {
+        const pending = typeof hmr.runExclusive === 'function' ? hmr.runExclusive(run) : run();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    : null;
+  const service = new CompanionService({ dataDir, reload });
 
   ctx.effect(
     () => ctx.webServer.register({
