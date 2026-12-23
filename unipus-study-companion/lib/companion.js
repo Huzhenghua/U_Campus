@@ -26,6 +26,7 @@ import {
 import {
   RELEASES_PAGE,
   UPDATE_CHECK_TTL_MS,
+  UPDATE_RETRY_MS,
   compareVersions,
   downloadReleaseZip,
   fetchLatestRelease,
@@ -237,7 +238,10 @@ export class CompanionService {
     }
     if (this.update.checking) return this.updateCheckPromise || Promise.resolve(this.update);
     const now = Date.now();
-    if (!force && this.update.checkedAt && now - this.update.checkedAt < UPDATE_CHECK_TTL_MS) return Promise.resolve(this.update);
+    // 成功结果缓存 6 小时；失败（网络受限、超时、速率限制）只缓存 10 分钟，
+    // 这样 /state 轮询能在短时间内自动重试，不会把一次失败固化成 6 小时无提示。
+    const ttl = this.update.error ? UPDATE_RETRY_MS : UPDATE_CHECK_TTL_MS;
+    if (!force && this.update.checkedAt && now - this.update.checkedAt < ttl) return Promise.resolve(this.update);
     this.update.checking = true;
     const run = (async () => {
       try {

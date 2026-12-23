@@ -1,5 +1,47 @@
 # 版本迭代记录
 
+## 2.23.0 — 2026-12-23
+
+**主题**：修复自动更新检查的触发可靠性：失败短重试 + 面板手动检查入口。
+
+### 问题
+
+- 检查失败（国内网络访问 `api.github.com` 受限、超时、GitHub 速率限制）后 `checkedAt` 被写入，**6 小时 TTL 内 `/state` 轮询全部被缓存挡住**，用户长时间收不到任何更新提示。
+- `update/check` action 已存在但面板没有按钮，首次检查失败后用户无法手动重试（只能重启插件）。
+
+### 修复
+
+- **失败短重试**（`lib/companion.js` + `lib/update.mjs`）：`maybeCheckUpdate` 的缓存 TTL 改为动态——成功结果缓存 6 小时（`UPDATE_CHECK_TTL_MS`），失败只缓存 10 分钟（新增 `UPDATE_RETRY_MS`），之后每次打开面板自动重试；检查失败不影响任何学习功能。
+- **失败结果保留策略**：重查失败时保留上一次成功检查的 `available/latest`（网络抖动不清掉已知的新版本提示）；首次检查即失败则 `available=false` + `error` 记录。
+- **面板手动入口**（`client.js`）：
+  - 课程摘要操作行新增“检查更新”按钮（`request('update/check')`，auto/刷课时运行中也在白名单内可点）；
+  - 检查失败且无已知新版本时，面板显示失败提示条 + 重试按钮；
+  - 新增文案：`updateCheckNow`、`updateChecking`、`updateCheckFailed`（中英文）。
+
+### 与 2.22.0 的对照
+
+| 项目 | 2.22.0 | 2.23.0 |
+|---|---|---|
+| 检查触发 | 启动 + `/state`（6h TTL）+ 手动 action（无 UI 入口） | 启动 + `/state`（成功 6h / 失败 10min TTL）+ 面板“检查更新”按钮 |
+| 失败处理 | 失败结果缓存 6 小时，期间无提示且无法重试 | 失败 10 分钟后自动重试；面板显示失败提示 + 手动重试；保留上次成功结果 |
+| 文案字典 | 270 键 | 273 键（新增 `updateCheckNow`、`updateChecking`、`updateCheckFailed`） |
+| 测试 | 33 项 | 33 项（更新测试补充 update.mjs 导出、TTL 分支、手动入口断言） |
+| 构建产物 | `dist/unipus-study-companion-2.22.0.zip` | `dist/unipus-study-companion-2.23.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/update.mjs`（新增 `UPDATE_RETRY_MS`）、`lib/companion.js`（动态 TTL）、`client.js`（手动检查按钮、失败提示条、文案）
+- 更新：`tests/unit.mjs`、插件 `README.md`、`package.json`（2.23.0）
+- 记录：`doc/version.md`、`doc/mistake.md`（#13）
+
+### 测试结果
+
+- `node --check`（`lib/update.mjs`、`lib/companion.js`、`client.js`、`lib/player.mjs`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（33 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（273 键中英文一致）
+- 触发链路验证（本地 mock Release 服务，14 项断言全部通过）：构造函数自动触发且仅 1 次请求；成功 TTL 挡住重复检查；force（update/check）立即重查；失败记录 error 且保留上次成功结果；失败后 10 分钟 TTL 到期自动重试；恢复成功后 error 清空并回到 6 小时长缓存；`DSH_UNIPUS_DISABLE_UPDATE_CHECK=1` 生效。
+- 真实 GitHub API 验证：本地 `2.22.0` 与线上最新一致，`needsUpdate=false` 不误报。
+
 ## 2.22.0 — 2026-12-23
 
 **主题**：修复“0 分需重做”误标与已通过任务被反复作答的死循环。

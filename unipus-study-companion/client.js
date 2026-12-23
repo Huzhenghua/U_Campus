@@ -140,6 +140,9 @@ window.__ModuleLoader__.load({
       updateNow: '点击更新',
       updateDismiss: '忽略此版本',
       updateDownloading: '正在下载更新…',
+      updateCheckNow: '检查更新',
+      updateChecking: '正在检查更新…',
+      updateCheckFailed: '自动检查更新失败（{error}），可点击“检查更新”重试；不影响正常使用。',
       autoTitle: '自动完成必修',
       autoStart: '开始自动学习',
       autoStop: '停止',
@@ -413,6 +416,9 @@ window.__ModuleLoader__.load({
       updateNow: 'Update now',
       updateDismiss: 'Skip this version',
       updateDownloading: 'Downloading update…',
+      updateCheckNow: 'Check for updates',
+      updateChecking: 'Checking for updates…',
+      updateCheckFailed: 'Automatic update check failed ({error}). Click "Check for updates" to retry; this does not affect normal use.',
       autoTitle: 'Auto-complete required items',
       autoStart: 'Start auto study',
       autoStop: 'Stop',
@@ -1166,6 +1172,16 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnLink', onClick: () => request('update/dismiss'), disabled: Boolean(busy) }, T('updateDismiss')),
           ),
         ));
+      } else if (updateInfo && updateInfo.error) {
+        // 检查失败（如网络无法访问 GitHub）时给出提示与手动重试入口，避免一次失败被长时间缓存。
+        children.push(h('div', { className: 'ucp-update', role: 'status', key: 'updateError' },
+          h('div', { className: 'ucp-muted ucp-small' }, T('updateCheckFailed', { error: updateInfo.error })),
+          h('div', { className: 'ucp-actions' },
+            h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall', onClick: () => request('update/check'), disabled: Boolean(busy) },
+              busy === 'update/check' ? h(Fragment, null, h(Spinner), T('updateChecking')) : T('updateCheckNow'),
+            ),
+          ),
+        ));
       }
 
       if (!state) {
@@ -1256,6 +1272,9 @@ window.__ModuleLoader__.load({
             }),
             h('div', { className: 'ucp-metaRow' },
               h('span', { className: 'ucp-metaSpacer' }),
+              h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnLink', onClick: () => request('update/check'), disabled: Boolean(busy), title: T('updateCheckNow') },
+                busy === 'update/check' ? h(Fragment, null, h(Spinner), T('updateChecking')) : T('updateCheckNow'),
+              ),
               h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall', onClick: () => request('refresh'), disabled: Boolean(busy) },
                 busy === 'refresh' ? h(Fragment, null, h(Spinner), T('refreshingProgress')) : T('refreshProgress'),
               ),

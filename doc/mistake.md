@@ -18,6 +18,7 @@
 | 10 | 2026-12-23 | `lib/player.mjs` | 词汇学练提交返回“题目数量不匹配”/`index out of range` | 已解决 |
 | 11 | 2026-12-23 | `lib/companion.js` | 重复导入 `path` 导致 SyntaxError | 已解决 |
 | 12 | 2026-12-23 | `lib/player.mjs` / `lib/companion.js` | “0 分需重做”误标导致已通过任务被反复作答 | 已解决 |
+| 13 | 2026-12-23 | `lib/companion.js` / `client.js` | 更新检查失败被缓存 6 小时且无手动重试入口 | 已解决 |
 
 ## #1 测试用例对象字面量键未加引号导致 SyntaxError
 
@@ -121,3 +122,13 @@
   2. `pendingRequired()` 只保留 `!task.complete`；`runAutoLoop` 对已通过任务直接记 done 并跳过；`verifyTaskOutcome` 不再返回 `redo-needed`（移除 `E_REDO_LOW_SCORE`）；完成判定不再被 `needsRedo` 挡住。
   3. 面板待办列表只显示未完成任务，移除“需重做”徽章与结果标签；`log.autoRedoNeeded` 改为低分提示（平台已记录通过，不重复作答）。
   4. 新增 33 项离线测试覆盖新规则；实测数据（90 个已完成练习中 8 个 0 分项）在新规则下全部不再进入重做队列。
+
+## #13 更新检查失败被缓存 6 小时且无手动重试入口
+
+- **现象**：面板从未出现“发现新版本”提示；排查发现更新检查请求失败（网络无法访问 `api.github.com`）后，`checkedAt` 已写入，6 小时 TTL 内每次 `/state` 轮询都被缓存挡住，不会重试；`update/check` action 存在但面板没有按钮，用户无法手动触发。
+- **原因**：`maybeCheckUpdate` 的 TTL 判断不区分成功与失败——失败也按成功同样缓存 6 小时（`UPDATE_CHECK_TTL_MS`）。
+- **解决**（2.23.0）：
+  1. `lib/update.mjs` 新增 `UPDATE_RETRY_MS = 10 分钟`；`maybeCheckUpdate` 的缓存 TTL 改为 `this.update.error ? UPDATE_RETRY_MS : UPDATE_CHECK_TTL_MS`——失败只缓存 10 分钟，之后每次打开面板自动重试。
+  2. 重查失败时保留上一次成功检查的 `available/latest`（不清掉已知的新版本提示）；首次检查即失败则记录 error 并在面板显示失败提示条。
+  3. 面板新增“检查更新”按钮（课程摘要操作行 + 失败提示条内），调用 `update/check`（force），auto/刷课时运行中也可点（在白名单内）。
+  4. 用 mock Release 服务验证 14 项断言：构造函数自动触发且仅 1 次、成功 TTL 挡重复、force 立即重查、失败保留上次结果、10 分钟后自动重试、恢复后回到长缓存、禁用开关生效；真实 GitHub API 验证版本一致时不误报。

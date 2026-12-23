@@ -883,13 +883,17 @@ test('update checker compares versions, picks the release zip, and is wired to t
   assert.equal(release.url, 'https://github.com/Huzhenghua/U_Campus/releases/tag/v2.21.0');
 
   const here = new URL('.', import.meta.url);
+  const updateLib = fs.readFileSync(fileURLToPath(new URL('../lib/update.mjs', here)), 'utf8');
+  for (const token of ['export const UPDATE_CHECK_TTL_MS', 'export const UPDATE_RETRY_MS', 'compareVersions', 'fetchLatestRelease']) {
+    assert.ok(updateLib.includes(token), 'update library must expose check helpers: ' + token);
+  }
   const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
-  for (const token of ['maybeCheckUpdate(', 'publicUpdate()', "case 'update/check'", "case 'update/open'", "case 'update/dismiss'", "log('updateAvailable'", "log('updateDownloaded'", 'update: this.publicUpdate()']) {
+  for (const token of ['maybeCheckUpdate(', 'publicUpdate()', "case 'update/check'", "case 'update/open'", "case 'update/dismiss'", "log('updateAvailable'", "log('updateDownloaded'", 'update: this.publicUpdate()', 'this.maybeCheckUpdate().catch(() => {});', "const ttl = this.update.error ? UPDATE_RETRY_MS : UPDATE_CHECK_TTL_MS;"]) {
     assert.ok(companion.includes(token), 'companion must check and expose plugin updates: ' + token);
   }
   const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');
-  for (const token of ['ucp-update', 'updateAvailableTitle', 'updateNow', "request('update/open')", "request('update/dismiss')", 'log.updateDownloaded']) {
-    assert.ok(client.includes(token), 'panel must show the update reminder and update button: ' + token);
+  for (const token of ['ucp-update', 'updateAvailableTitle', 'updateNow', "request('update/open')", "request('update/dismiss')", 'log.updateDownloaded', "request('update/check')", 'updateCheckNow', 'updateCheckFailed']) {
+    assert.ok(client.includes(token), 'panel must show the update reminder, manual check entry, and update button: ' + token);
   }
 });
 

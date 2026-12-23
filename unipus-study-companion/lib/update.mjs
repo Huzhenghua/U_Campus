@@ -10,6 +10,8 @@ export const REPO_SLUG = 'Huzhenghua/U_Campus';
 export const RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
 export const RELEASES_PAGE = `https://github.com/${REPO_SLUG}/releases/latest`;
 export const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000;
+// 检查失败（网络受限、GitHub 速率限制等）后使用短间隔重试，避免失败结果被缓存 6 小时。
+export const UPDATE_RETRY_MS = 10 * 60 * 1000;
 
 export function readCurrentVersion() {
   try {
