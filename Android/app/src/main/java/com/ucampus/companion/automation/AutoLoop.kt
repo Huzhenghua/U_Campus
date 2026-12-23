@@ -147,7 +147,8 @@ class AutoLoop(
         publish { it.copy(totalPending = pending.size) }
         log("autoTaskSkipped", mapOf("name" to task.name), "warn")
       }
-      delay(1200L + Random.nextInt(0, 1500))
+      // 完成后与下一项间隔 2–4.5s（对应插件拟人节奏）
+      HumanPacing.pause(2000, 2500) { stopped }
     }
 
     if (stopped) return
@@ -163,17 +164,17 @@ class AutoLoop(
     return when (task.kind) {
       "media" -> {
         openTask(task)
-        watchMedia(rate)
+        watchMedia(rate, task.path)
         true
       }
       "reading" -> {
         openTask(task)
-        dwell(seconds = 120)
+        dwell(seconds = 120, expectedPath = task.path)
         true
       }
       "vocabulary" -> {
         openTask(task)
-        traverseVocabulary()
+        traverseVocabulary(expectedPath = task.path)
         true
       }
       "quiz" -> {
@@ -182,7 +183,7 @@ class AutoLoop(
       }
       "vocab-practice" -> {
         openTask(task)
-        traverseVocabulary()
+        traverseVocabulary(expectedPath = task.path)
         true
       }
       else -> {
@@ -242,7 +243,7 @@ class AutoLoop(
       if (stopped) return
       val current = QuizSolver.snapshot(driver) ?: return@repeat
       if (!current.optBoolean("noticeVisible")) return@repeat
-      QuizSolver.dismissNotice(driver)
+      QuizSolver.dismissNotice(driver) { stopped }
       delay(700)
     }
   }
@@ -275,27 +276,40 @@ class AutoLoop(
     return runCatching { android.net.Uri.decode(raw) }.getOrDefault(raw)
   }
 
-  /** 视频/音频监护：0.5~1s 轮询，末尾随机 1-4s 快进，卡住自动续播。 */
-  private suspend fun watchMedia(rate: Double) {
+  /** 视频/音频监护：500ms 轮询 + 路径巡检 + 末尾随机 1-4s 快进 + 卡住自动续播。 */
+  private suspend fun watchMedia(rate: Double, expectedPath: String) {
+    val started = System.currentTimeMillis()
+    val seekDelay = 1200L + HumanPacing.rand(0, 1600) // 播放后随机 1.2–2.8s 再快进
     PageLib.call(driver, "mediaCmd", "[\"play\", $rate]")
     publish { it.copy(phase = "watching") }
-    val deadline = System.currentTimeMillis() + 45 * 60_000L
+    val deadline = started + 45 * 60_000L
     var lastTime = -1.0
     var stall = 0
     var seeked = false
+    var ticks = 0
     while (!stopped && System.currentTimeMillis() < deadline) {
-      delay(900)
+      delay(500)
+      ticks += 1
+      // 每 ~5 秒巡检一次页面路径，防止平台跳转后继续在错误的页上刷时长
+      if (expectedPath.isNotBlank() && ticks % 10 == 0 && currentLeafPath() != expectedPath) {
+        log("autoTaskRedirected", mapOf("expected" to expectedPath, "actual" to currentLeafPath()), "warn")
+        break
+      }
       val snapshot = QuizSolver.snapshot(driver) ?: continue
-      if (snapshot.optBoolean("noticeVisible")) QuizSolver.dismissNotice(driver)
+      if (snapshot.optBoolean("noticeVisible")) QuizSolver.dismissNotice(driver) { stopped }
       val media = pickMedia(snapshot) ?: continue
       val duration = media.optDouble("duration", 0.0)
       val position = media.optDouble("currentTime", 0.0)
       publish { it.copy(mediaCurrent = position, mediaDuration = duration) }
       if (media.optBoolean("ended")) break
-      if (!seeked && duration > 8 && position >= duration - 3) {
-        // 末尾随机快进 1-4s，与 PC 端一致
-        PageLib.call(driver, "mediaCmd", "[\"seekNearEnd\", 4]")
-        seeked = true
+      if (!seeked && duration > 0 && System.currentTimeMillis() - started >= seekDelay) {
+        if (duration <= 2 || position >= duration - 1) {
+          seeked = true
+        } else {
+          // 末尾随机快进 1-4s，与 PC 端一致
+          PageLib.call(driver, "mediaCmd", "[\"seekNearEnd\", 4]")
+          seeked = true
+        }
       }
       if (abs(position - lastTime) < 0.05) stall += 1 else stall = 0
       lastTime = position
@@ -320,34 +334,56 @@ class AutoLoop(
     return null
   }
 
-  /** 阅读/图文驻留：定时滚动，模拟人工阅读。 */
-  private suspend fun dwell(seconds: Int) {
+  /** 阅读/图文驻留：随机间隔滚动 + 路径巡检，模拟人工阅读。 */
+  private suspend fun dwell(seconds: Int, expectedPath: String) {
     publish { it.copy(phase = "reading", detail = "驻留 ${seconds}s") }
-    var left = seconds
-    while (!stopped && left > 0) {
-      delay(5_000)
-      left -= 5
-      PageLib.run(driver, "window.scrollBy(0, 320);")
+    val deadline = System.currentTimeMillis() + seconds * 1000L
+    var ticks = 0
+    while (!stopped && System.currentTimeMillis() < deadline) {
+      val step = 4_000L + HumanPacing.rand(0, 4_000) // 4–8s 随机节奏，避免固定周期
+      val wait = minOf(step, maxOf(0L, deadline - System.currentTimeMillis()))
+      delay(wait)
+      ticks += 1
+      if (expectedPath.isNotBlank() && ticks % 3 == 0 && currentLeafPath() != expectedPath) {
+        log("autoTaskRedirected", mapOf("expected" to expectedPath, "actual" to currentLeafPath()), "warn")
+        break
+      }
+      val snap = runCatching { QuizSolver.snapshot(driver) }.getOrNull()
+      if (snap?.optBoolean("noticeVisible") == true) QuizSolver.dismissNotice(driver) { stopped }
+      val dy = 180 + HumanPacing.rand(0, 220)
+      // 优先用原生可信滑动翻页；不支持时回退到 JS scrollBy
+      val vp = runCatching { driver.evaluate("[window.innerWidth, window.innerHeight]") }.getOrNull()
+      val vpArr = vp?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }
+      val swiped = if (vpArr != null && vpArr.length() == 2) {
+        val w = vpArr.optDouble(0)
+        val h = vpArr.optDouble(1)
+        val cx = w * (0.42 + Random.nextDouble() * 0.16)
+        val startY = h * (0.68 + Random.nextDouble() * 0.08)
+        val endY = startY - dy
+        driver.swipe(cx, startY, cx, endY) { stopped }
+      } else false
+      if (!swiped) PageLib.run(driver, "window.scrollBy(0, $dy);")
+      val left = maxOf(0L, (deadline - System.currentTimeMillis()) / 1000)
       publish { it.copy(detail = "驻留 ${left}s") }
     }
   }
 
-  /** 词汇卡翻页：连续点击“下一个/继续”，点不动就结束。 */
-  private suspend fun traverseVocabulary() {
+  /** 词汇卡翻页：拟人节奏点击“下一个/继续” + 路径巡检，点不动就结束。 */
+  private suspend fun traverseVocabulary(expectedPath: String) {
     publish { it.copy(phase = "reading", detail = "词汇卡翻页") }
     var misses = 0
     var steps = 0
     while (!stopped && steps < 200 && misses < 2) {
-      val result = runCatching {
-        PageLib.run(driver, "__UC__.clickText(/^(下一个|下一张|继续|Next|Continue)$/i)")
-      }.getOrNull()
-      if (result == null || !result.contains("\"ok\":true")) {
-        misses += 1
-      } else {
-        misses = 0
+      if (expectedPath.isNotBlank() && steps % 8 == 0 && currentLeafPath() != expectedPath) {
+        log("autoTaskRedirected", mapOf("expected" to expectedPath, "actual" to currentLeafPath()), "warn")
+        break
       }
+      val snap = runCatching { QuizSolver.snapshot(driver) }.getOrNull()
+      if (snap?.optBoolean("noticeVisible") == true) QuizSolver.dismissNotice(driver) { stopped }
+      val ok = HumanPacing.tapText(driver, "/^(下一个|下一张|继续|Next|Continue)$/i") { stopped }
+      if (ok) misses = 0 else misses += 1
       steps += 1
-      delay(400L + Random.nextInt(0, 400))
+      delay(220L + HumanPacing.rand(0, 320))
     }
   }
 
@@ -394,22 +430,26 @@ class AutoLoop(
       }
     }
 
-    val report = QuizSolver.apply(driver, snapshot, answers)
+    val report = QuizSolver.apply(driver, snapshot, answers) { stopped }
     log(
       "autoApplied",
       mapOf("applied" to report.applied.toString(), "failed" to report.failed.toString()),
       if (report.failed > 0) "warn" else "info",
     )
     if (report.applied == 0) return false
-    delay(600L + Random.nextInt(0, 600))
-    val submitted = QuizSolver.submit(driver)
+    delay(600L + HumanPacing.rand(0, 600))
+    if (task.path.isNotBlank() && currentLeafPath() != task.path) {
+      log("autoTaskRedirected", mapOf("expected" to task.path, "actual" to currentLeafPath()), "warn")
+      return false
+    }
+    val submitted = QuizSolver.submit(driver) { stopped }
     if (submitted) {
       publish { it.copy(answeredCount = it.answeredCount + 1) }
       log("autoSubmitted", mapOf("name" to task.name))
     } else {
       log("autoSubmitFailed", mapOf("name" to task.name), "warn")
     }
-    delay(2000)
+    delay(1000L + HumanPacing.rand(0, 2000))
     return submitted
   }
 

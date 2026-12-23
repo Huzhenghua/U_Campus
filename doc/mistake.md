@@ -32,6 +32,45 @@
 | 24 | 2026-12-23 | `Android/.../AutoLoop.kt` | 自动学习任务报 `学习页面一直停在“程序正在初始化”`（打开 hash 后未 reload 解卡） | 已解决 |
 | 25 | 2026-12-23 | `Android/.../CompanionService.kt` | 日志 `tasksFailed 获取课程目录失败：HTTP 0`（切换 Tab/停止时并发刷新同一 WebView，fetch 被导航打断） | 已解决 |
 | 26 | 2026-12-23 | `Android/.../AutoLoop.kt` | 停止自动学习后误报 `autoTaskFailed: StandaloneCoroutine was cancelled`（取消异常被当失败） | 已解决 |
+| 27 | 2026-12-23 | `Android/.../assets/js/mobile-adapt.js` | 学习页适配选择器猜错（`.pc-slier-menu-container` 不存在）、外层改 `display:block` 致题目高度塌缩为 0 | 已解决 |
+| 28 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | `FlowRow` 报实验性 API 编译错误（`@OptIn` 未覆盖到使用它的 Composable） | 已解决 |
+| 29 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | 品牌概览卡片与「账号与配置」卡片重叠（同一 `LazyColumn item` 内并列两张 Card 缺少纵向容器） | 已解决 |
+
+## #29 总览页两张卡片重叠
+
+**现象**：`StatusCard` 中品牌概览卡片与「账号与配置」卡片叠在一起。
+
+**原因**：`StatusCard` 作为 `LazyColumn` 的一个 `item`，内部直接并列两张 `Card`，没有 `Column` 纵向容器，Compose 将两张卡片绘制在同一位置。
+
+**修复**：用 `Column(verticalArrangement = Arrangement.spacedBy(12.dp))` 包裹两张卡片，品牌卡片拆为 `BrandOverviewCard`。
+
+**状态**：已解决（真机截图确认）
+
+---
+
+## #28 FlowRow 实验性 API 编译错误
+
+**现象**：`OverviewScreen.kt` 用 `FlowRow` 自动换行按钮，编译报 `The API of this layout is experimental and is likely to change in the future`。
+
+**原因**：只在顶层 `OverviewScreen` 加了 `@OptIn(ExperimentalLayoutApi::class)`，但 `@OptIn` 不会传播到子 Composable；`LoginCard` / `CourseCard` / `AutoCard` 各自直接调用了 `FlowRow`。
+
+**修复**：给每个直接使用 `FlowRow` 的 Composable 都加 `@OptIn(ExperimentalLayoutApi::class)`。
+
+**状态**：已解决
+
+---
+
+## #27 学习页适配选择器与高度塌缩
+
+**现象**：1.2.2 注入适配脚本后，真机学习页仍只看到目录、题目区被压极小；改成 `display:block` 后题目区内容高度塌缩为 0（空白）。
+
+**原因**：按猜测的 `.pc-slier-menu-container` 写选择器，与真实 DOM 不符。通过 `chrome://inspect`（`WebView.setWebContentsDebuggingEnabled(true)` + `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`）读到真实结构：`ucontent` 为「左 `section.pc-main-container` 题目 + 右 `aside.pc-slider-menu` 目录（min-width:300px）」，题目区被 flex 挤到 50px；`uai` 为「左 aside 导航 120px + 右内容 280px，header 带 `margin-left:-100px`」。外层改 `display:block` 使题目区失去 flex 纵向拉伸，内部 `.question-wrap` 高度归 0。
+
+**修复**：`mobile-adapt.js`（version 3）改为按真实选择器适配：目录 `position:fixed` 脱离文档流成为抽屉，外层保持 flex 纵向拉伸，题目区自动占满宽高；`uai` 页面同样抽屉化导航并清除 header 负 margin；补 `uc-menu-only` 防止课程根页白屏；词汇卡片改上下堆叠。
+
+**状态**：已解决（真机 CDP + 截图验证通过）
+
+---
 
 ## #26 停止自动学习后误报 StandaloneCoroutine was cancelled
 

@@ -54,7 +54,23 @@ class ConfigStore(context: Context) {
     return ""
   }
 
+  /** 快速模式：跳过拟人等待（仅用于调试，默认关闭）。 */
+  fun loadFast(): Boolean = prefs.getBoolean(KEY_FAST, false)
+
+  fun saveFast(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_FAST, enabled).apply()
+  }
+
+  /** 是否已在首次进入时展示过使用指导。 */
+  fun hasSeenGuide(): Boolean = prefs.getBoolean(KEY_GUIDE_SEEN, false)
+
+  fun markGuideSeen() {
+    prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
+  }
+
   private companion object {
     const val KEY_AI = "ai_json"
+    const val KEY_FAST = "fast_mode"
+    const val KEY_GUIDE_SEEN = "guide_seen"
   }
 }

@@ -33,7 +33,11 @@ class WebViewDriver : AutomationDriver {
   override val label: String = "webview"
 
   private var webView: WebView? = null
+  private var trustedTouch: TrustedTouch? = null
   private var pageFinished: CompletableDeferred<Unit>? = null
+
+  /** 由容器在初始化时注入的移动端适配脚本，页面加载完成后立即执行。 */
+  var mobileAdaptScript: String = ""
 
   private val _loading = MutableStateFlow(false)
   val loading: StateFlow<Boolean> = _loading
@@ -70,6 +74,7 @@ class WebViewDriver : AutomationDriver {
   @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
   fun attach(view: WebView) {
     webView = view
+    trustedTouch = TrustedTouch(view)
     @Suppress("DEPRECATION")
     view.settings.javaScriptEnabled = true
     @Suppress("DEPRECATION")
@@ -89,6 +94,18 @@ class WebViewDriver : AutomationDriver {
       @Suppress("DEPRECATION")
       view.settings.userAgentString = desktopUa
     }
+    // PC 学习页按宽屏左右分栏渲染，手机窄屏下目录会把题目挤没。
+    // 保持布局视口=设备宽度（让页面级适配 CSS 生效），并允许双指缩放作为兜底。
+    @Suppress("DEPRECATION")
+    view.settings.useWideViewPort = false
+    @Suppress("DEPRECATION")
+    view.settings.loadWithOverviewMode = false
+    @Suppress("DEPRECATION")
+    view.settings.setSupportZoom(true)
+    @Suppress("DEPRECATION")
+    view.settings.builtInZoomControls = true
+    @Suppress("DEPRECATION")
+    view.settings.displayZoomControls = false
     // SSO/CAS 跳转链跨 sso.unipus.cn / ucontent.unipus.cn / uai.unipus.cn，
     // 必须允许第三方 cookie，否则学习页拿不到会话、陷入登录循环。
     CookieManager.getInstance().setAcceptCookie(true)
@@ -103,6 +120,10 @@ class WebViewDriver : AutomationDriver {
       override fun onPageFinished(target: WebView?, url: String?) {
         _loading.value = false
         if (url != null) _url.value = url
+        // 每次页面落定后立即注入移动端适配（目录抽屉 + 题目占满屏宽），脚本幂等。
+        if (mobileAdaptScript.isNotEmpty()) {
+          target?.evaluateJavascript("try{$mobileAdaptScript}catch(e){}", null)
+        }
         pageFinished?.complete(Unit)
       }
 
@@ -138,7 +159,16 @@ class WebViewDriver : AutomationDriver {
   fun detach() {
     // 保留驱动实例，但解除对 WebView 的引用，避免界面重建后持有已销毁的 View。
     webView = null
+    trustedTouch = null
   }
+
+  override suspend fun tap(cssX: Double, cssY: Double, shouldStop: () -> Boolean): Boolean =
+    trustedTouch?.tap(cssX, cssY, shouldStop) ?: false
+
+  override suspend fun swipe(
+    fromX: Double, fromY: Double, toX: Double, toY: Double,
+    shouldStop: () -> Boolean,
+  ): Boolean = trustedTouch?.swipe(fromX, fromY, toX, toY, shouldStop) ?: false
 
   override suspend fun open(url: String) {
     val view = requireView()

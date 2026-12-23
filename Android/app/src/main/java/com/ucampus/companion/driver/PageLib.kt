@@ -12,16 +12,23 @@ import org.json.JSONObject
 object PageLib {
   private var playerScript = ""
   private var helperScript = ""
+  private var mobileAdaptScript = ""
 
   fun init(context: Context) {
     if (playerScript.isNotEmpty()) return
     playerScript = context.assets.open("js/player.js").bufferedReader().use { it.readText() }
     helperScript = context.assets.open("js/auto.js").bufferedReader().use { it.readText() }
+    mobileAdaptScript = context.assets.open("js/mobile-adapt.js").bufferedReader().use { it.readText() }
   }
+
+  /** 供 WebViewDriver 在页面加载完成时注入（onPageFinished 是同步回调，不走 suspend）。 */
+  fun mobileAdaptScript(): String = mobileAdaptScript
 
   suspend fun inject(driver: AutomationDriver) {
     driver.evaluate(playerScript)
     driver.evaluate(helperScript)
+    // SPA hash 路由切换不触发 onPageFinished，这里再兜底注入一次（脚本幂等）。
+    if (mobileAdaptScript.isNotEmpty()) driver.evaluate(mobileAdaptScript)
   }
 
   /** 调用页面内 `__DSH_UNIPUS__[method](...args)`，返回 JSON 文本（对象/数组/原始值都被序列化）。 */

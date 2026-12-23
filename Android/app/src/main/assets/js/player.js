@@ -2,7 +2,7 @@
 // inline blank filling, notice dismissal, and media control.
 // Adapted from 66Union/ucampus-auto (MIT License); see ../../THIRD_PARTY_NOTICES.md.
 (() => {
-  if (globalThis.__DSH_UNIPUS__ && globalThis.__DSH_UNIPUS__.version === 14) return true;
+  if (globalThis.__DSH_UNIPUS__ && globalThis.__DSH_UNIPUS__.version === 15) return true;
   const clean = (s) => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim();
   const oneLine = (s) => clean(s).replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   const isVis = (el) => {
@@ -254,6 +254,10 @@
       || (optIndex >= 0 ? items[optIndex] : null)
       || items.find((li) => oneLine(li.textContent || '').toLowerCase().includes(desiredText.toLowerCase()));
     if (!el) return { error: 'dropdown option not found: ' + desiredText, items: items.map((li) => oneLine(li.textContent || '')) };
+    // 长下拉（如段落匹配 12 个选项）的菜单内部可滚动，靠后的选项被裁剪在菜单可视区之外。
+    // 先把目标选项滚进菜单可视区再量坐标，否则会点到菜单外的位置或视口外的坐标。
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); }
+    catch { try { el.scrollIntoView(); } catch {} }
     return { ...elInfo(el), text: desiredText, key: keyStr.toUpperCase() };
   }
   function dropdownState(wrapperIndex) {
@@ -520,6 +524,6 @@
     return { ok: true };
   }
 
-  globalThis.__DSH_UNIPUS__ = { version: 14, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
+  globalThis.__DSH_UNIPUS__ = { version: 15, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
   return true;
 })()

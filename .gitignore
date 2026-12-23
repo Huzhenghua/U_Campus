@@ -27,6 +27,8 @@ Android/app/debug/
 *.aab
 *.ap_
 *.dex
+# 发布用 APK 放在 dist/，允许跟踪（构建产物仍被忽略）
+!dist/*.apk
 captures/
 # 注意：根目录 dist/ 里存放的是插件历史发布包，已被 git 跟踪，这里不忽略。
 

@@ -1,5 +1,184 @@
 ﻿# 版本迭代记录
 
+## Android 1.2.7 — 2026-12-23
+
+**主题**：底部新增「帮助」入口随时重看教程，修复总览页品牌卡片与「账号与配置」卡片重叠。
+
+### 问题与修复
+
+- **卡片重叠**：1.2.6 的 `StatusCard` 内品牌概览卡片与「账号与配置」卡片并列写在 `LazyColumn` 的单个 `item` 中，缺少外层纵向容器导致两张卡片叠在一起。修复：把两张卡片包进带 `12.dp` 间距的 `Column`，品牌卡片拆为 `BrandOverviewCard`。
+- **帮助入口**：底部栏在 5 个 Tab 之外新增固定「帮助」按钮（问号图标），点击可随时重新打开 4 步使用指导弹窗 `GuideDialog`，不必卸载或清除数据。
+
+### 与 1.2.6 的对照
+
+| 项目 | 1.2.6 | 1.2.7 |
+|---|---|---|
+| 底部栏 | 5 个 Tab | 5 个 Tab + 固定「帮助」问号按钮（重开使用教程） |
+| 总览顶部卡片 | 品牌卡片与「账号与配置」卡片重叠 | `Column` 纵向排列 + 12.dp 间距，无重叠 |
+
+### 文件变更
+
+- 修改：`OverviewScreen.kt`（`StatusCard` 拆分为 `Column` + `BrandOverviewCard`）、`RootScreen.kt`（`BottomBar` 增加 `onHelp` 与帮助按钮）、`Android/app/build.gradle.kts`（1.2.6 → 1.2.7，versionCode 10 → 11）
+
+### 验证
+
+- `./gradlew assembleDebug testDebugUnitTest --offline`：BUILD SUCCESSFUL
+- 真机安装确认：总览页两张卡片不再重叠，底部「帮助」按钮可重新弹出教程
+
+## Android 1.2.6 — 2026-12-23
+
+**主题**：统一 UI 设计体系，并新增首次进入的分步使用指导弹窗。
+
+### 与 1.2.5 的对照
+
+| 项目 | 1.2.5 | 1.2.6 |
+|---|---|---|
+| 主题体系 | 仅配色 + 默认 Shape | `Theme.kt` 补充 `AppPalette`（成功/警告/危险/信息色）、`AppShapes`（Card/Item/Pill）、全局 `Shapes`；新增通用 `SectionCard`（圆角+细描边+左强调条）、`StatusPill`（胶囊徽章）、`AppProgressBar`（圆角进度条） |
+| 总览页 | 运行状态为纯文本行 | 顶部品牌概览卡片（应用名 + 登录状态徽章 + 必修进度条与百分比），账号与配置独立分组卡片；按钮 FlowRow 自动换行 |
+| 进度页 / 状态徽章 | 平铺文字徽章、各自重复 SectionCard | 复用通用 `SectionCard` 与 `StatusPill`，统一圆角与配色 |
+| 底栏 | 图标+选中高亮 | 增加阴影分层 |
+| 首次引导 | 无 | 新增 `GuideDialog.kt`：4 步向导（欢迎与合规说明 → 登录 → 自动学习/AI 配置 → 学习页与防风控），带图标、步骤圆点、上一步/下一步/跳过/开始使用；首次进入弹出，看完或跳过后写入 `ConfigStore.guide_seen` 不再重复 |
+| 设置页 | — | 沿用 1.2.5 的快速模式开关与驱动说明 |
+
+### 文件变更
+
+- 新增：`Android/app/src/main/java/com/ucampus/companion/ui/GuideDialog.kt`
+- 修改：`Theme.kt`（设计体系与通用组件）、`OverviewScreen.kt`（品牌概览卡片）、`StatusScreen.kt`（复用通用组件）、`RootScreen.kt`（首次引导入口 + 底栏阴影）、`core/ConfigStore.kt`（`hasSeenGuide`/`markGuideSeen`）、`ui/CompanionViewModel.kt`（转发）、`Android/app/build.gradle.kts`（1.2.5 → 1.2.6，versionCode 9 → 10）
+
+### 验证
+
+- `./gradlew assembleDebug testDebugUnitTest --offline`：BUILD SUCCESSFUL
+- 真机安装后确认首次进入弹出 4 步指导弹窗，关闭后不再重复弹出
+
+## Android 1.2.5 — 2026-12-23
+
+**主题**：安卓端专属防风控机制——原生可信触摸注入（`isTrusted=true`）替代 JS 合成点击/滑动。
+
+### 背景与思路
+
+- PC 端靠 CDP `Input.dispatchMouseEvent` 发可信鼠标轨迹（`mouse.mjs`），安卓 WebView 没有 CDP 输入通道，只能用 `__UC__.clickPoint` 发 JS 合成 `PointerEvent/MouseEvent`（`isTrusted=false`），这是安卓端防风控的短板。
+- 安卓端独有的底座：`WebView.dispatchTouchEvent(MotionEvent)` 把原生触摸事件送进 Chromium 原生输入管线，页面收到 `isTrusted=true` 的 `pointerdown/touchstart/click`。以此为核心定制一套安卓专属机制。
+
+### 与 1.2.4 的对照
+
+| 项目 | 1.2.4 | 1.2.5 |
+|---|---|---|
+| 点击通道 | `__UC__.clickPoint` JS 合成事件（`isTrusted=false`） | 原生 `MotionEvent` 注入（`isTrusted=true`），失败自动降级 JS 合成 |
+| 触摸拟人化 | 仅时间节奏 | 新增 `TrustedTouch.kt`：落点 ±1.5px 抖动、按下时长随机 55–140ms、2–4 个微移 MOVE、压力/接触面积随机、`SOURCE_TOUCHSCREEN`；按 `cssPx * density` 换算坐标 |
+| 滑动手势 | `window.scrollBy` JS 滚动 | 阅读驻留优先用原生可信 `swipe`（缓出曲线 + 轻微弧度 + 随机时长 260–440ms），失败回退 `scrollBy` |
+| 接入范围 | — | 选项点击、提交/确认按钮、提示弹窗、词汇翻页、阅读滚动全部改为可信触摸优先 |
+| 页面辅助 | `auto.js` v1 | v2 新增 `textTarget(pattern)` 返回按钮坐标（供原生触摸定位），`clickText` 复用之 |
+| 降级与开关 | 仅系统属性 `ucampus.fast=1` | 统一 `HumanPacing.tap/tapText`（可信触摸 + 拟人等待 + 降级）；设置页新增「快速模式」开关，持久化到 `ConfigStore` |
+| 继承机制 | — | 拟人等待、审题停顿、提交随机化、路径巡检（`autoTaskRedirected`）全部保留 |
+
+### 文件变更
+
+- 新增：`Android/app/src/main/java/com/ucampus/companion/driver/TrustedTouch.kt`
+- 修改：`AutomationDriver.kt`（新增 `tap`/`swipe` 默认方法）、`WebViewDriver.kt`（attach 时创建 `TrustedTouch`，实现 `tap`/`swipe`）、`HumanPacing.kt`（`tap`/`tapText`）、`QuizSolver.kt`、`AutoLoop.kt`、`assets/js/auto.js`（v2）、`core/ConfigStore.kt`、`Container.kt`、`ui/CompanionViewModel.kt`、`ui/SettingsScreen.kt`、`Android/app/build.gradle.kts`（1.2.4 → 1.2.5，versionCode 8 → 9）
+
+### 验证
+
+- `node --check assets/js/auto.js`、`./gradlew assembleDebug testDebugUnitTest --offline`：通过
+- 真机 CDP 事件探针：系统真实触摸在 CSS (200,288) 产生 `pointerdown/touchstart/click` 均为 `isTrusted=true`，`dpr=3` 与 `cssPx * density` 换算一致
+- 未验证：真机自动学习一轮中由 `TrustedTouch` 发起的点击/滑动端到端效果与得分（需本人账号在设备上确认）
+
+## Android 1.2.4 — 2026-12-23
+
+**主题**：把 Windows 插件的拟人节奏/降风控措施补齐到安卓端，并同步页面库到 v15。
+
+### 问题
+
+- 对照插件与安卓端实现发现：插件的防风控（拟人节奏、可信鼠标轨迹、提交随机化、刷课时等）安卓端只移植了「视频末尾随机快进、播放监护、部分短随机延时」，核心的 `humanPause`、审题停顿、提交随机等待、阅读/词汇拟人节奏、播放中路径巡检均未应用；`assets/js/player.js` 也落后插件一个版本（14 vs 15，缺长下拉选项 `scrollIntoView` 修复）。
+
+### 与 1.2.3 的对照
+
+| 项目 | 1.2.3 | 1.2.4 |
+|---|---|---|
+| 拟人等待 | 无统一 `humanPause`，点击/填写多为固定短延时 | 新增 `HumanPacing.kt`：`pause(minMs,jitterMs)`（默认 ≥1.5s + 随机抖动，分段可中断）、`reviewPause`（提交前 1.8–4.4s + 随机滚动）、`rand`；支持 `ucampus.fast=1` 或 `HumanPacing.fast` 跳过等待 |
+| 答题 apply | 点击前无等待、点击后固定 180/150ms | 审题停顿 2–5s；每题点击/填写前 ≥1.5s + 抖动；点击后 320–700ms、填写后 240–560ms 随机 |
+| 提交 submit | 提交前后固定 1500/1200/2000ms | 提交前 `reviewPause` + ≥1.5s；提交后 1100–2000ms；有确认弹窗时再 ≥1.5s + 1400–2600ms；结算 1000–3500ms 随机 |
+| 任务间隔 | 1200–2700ms | 2000–4500ms（与插件一致） |
+| 视频监护 | 900ms 轮询、固定末尾快进 | 500ms 轮询、播放后随机 1.2–2.8s 再快进、每 ~5s 路径巡检（`autoTaskRedirected`） |
+| 阅读驻留 | 固定每 5s 滚动 320px | 4–8s 随机间隔、180–400px 随机滚动、路径巡检、弹窗拟人关闭 |
+| 词汇卡翻页 | 400–800ms、无拟人等待 | 点击前 ≥1.5s + 抖动、间隔 220–540ms、路径巡检、弹窗拟人关闭 |
+| 页面库 | `player.js` v14 | 同步插件 v15（`dropdownOptionTarget` 先 `scrollIntoView` 再量坐标） |
+| 未移植 | — | 可信鼠标轨迹（`mouse.mjs` 依赖 CDP Input）、刷课时/关机（WebView 无 CDP 输入通道，按键/滚轮模拟效果弱） |
+
+### 文件变更
+
+- 新增：`Android/app/src/main/java/com/ucampus/companion/automation/HumanPacing.kt`
+- 修改：`QuizSolver.kt`（apply/submit/dismissNotice 拟人节奏与可中断）、`AutoLoop.kt`（任务间隔、媒体/阅读/词汇节奏与路径巡检）、`Android/app/src/main/assets/js/player.js`（v14 → v15）、`Android/app/build.gradle.kts`（1.2.3 → 1.2.4，versionCode 7 → 8）
+
+### 验证
+
+- `node --check` / diff 确认 `player.js` 与插件一致（v15）
+- `./gradlew assembleDebug testDebugUnitTest --offline`：BUILD SUCCESSFUL
+- 未验证：真机完整自动学习一轮的真实节奏与得分（需本人账号在设备上确认）
+
+## Android 1.2.3 — 2026-12-23
+
+**主题**：按真机 DOM 修正学习页适配（题目区全宽、目录抽屉化），扩展 uai 课程页适配，并优化客户端 UI。
+
+### 问题
+
+- 1.2.2 的适配按猜测的 `.pc-slier-menu-container` 编写，与真实页面不符。通过 WebView 调试通道（CDP）读到真实结构：`ucontent` 学习页是「左侧 `section.pc-main-container` 题目区 + 右侧 `aside.pc-slider-menu` 目录（固定 300px）」，窄屏下题目区被 flex 挤到仅 50px；`uai` 页面是「左侧 aside 导航 120px + 右侧内容 280px，且 header 带 `margin-left:-100px`」。
+- 首版把外层容器改成 `display:block` 导致题目区失去 flex 纵向拉伸，内容高度塌缩为 0（空白页）。
+- 词汇卡片 PC 三列布局在窄屏把释义挤成窄条，操作按钮与「目录」按钮重叠。
+- 客户端总览页「自动学习」一行 4 个按钮把「刷新进度」挤成两行；顶栏/底栏纯文字，层次偏平。
+
+### 与 1.2.2 的对照
+
+| 项目 | 1.2.2 | 1.2.3 |
+|---|---|---|
+| 学习页侧栏选择器 | `.pc-slier-menu-container`（不存在） | 真实 `.pc-slider-menu`（右侧目录）→ 抽屉；题目区 `.pc-main-container` 全宽 |
+| 高度塌缩 | 外层 `display:block` 导致内容高 0 | 保持 flex 纵向拉伸，目录 `position:fixed` 脱离文档流，题目区自动占满宽高 |
+| 课程根页 | 目录可能被误收起白屏 | `uc-menu-only` 时目录全宽显示，进入题目后自动抽屉化 |
+| uai 页面 | 未适配（课程页右侧被裁） | 左侧导航抽屉化 + 内容/header 全宽，左侧「菜单」按钮 |
+| 词汇卡片 | 三列挤窄、按钮重叠 | 上下堆叠 + 按钮横向换行 |
+| 客户端 UI | 纯文字顶栏/底栏、按钮挤成两行 | 底栏加图标与选中高亮、顶栏按钮加图标、总览按钮改 `FlowRow` 自动换行 |
+
+### 文件变更
+
+- 改写：`Android/app/src/main/assets/js/mobile-adapt.js`（version 3，ucontent + uai 双适配）
+- 修改：`Android/app/src/main/java/com/ucampus/companion/ui/RootScreen.kt`（图标+选中高亮）、`OverviewScreen.kt`（FlowRow 按钮换行）、`Android/app/build.gradle.kts`（1.2.2 → 1.2.3，versionCode 6 → 7）
+
+### 验证
+
+- `node --check` 通过；`./gradlew assembleDebug testDebugUnitTest --offline`：BUILD SUCCESSFUL
+- 真机（adb 安装 + CDP 布局读取 + 截图）确认：学习页题目区 380px 全宽、目录抽屉收起、词汇释义可读、按钮完整；uai 首页/课程页导航收起、卡片全宽；仅目录页不白屏
+
+## Android 1.2.2 — 2026-12-23
+
+**主题**：安卓端学习页移动端适配——目录改为可折叠抽屉，题目占满屏宽。
+
+### 问题
+
+- 安卓端为绕过 U校园 SSO 跳转循环，把 WebView UA 伪装成桌面 Chrome（见 mistake.md #22），于是 `ucontent.unipus.cn` 的 PC 学习页（`pc.html`）按宽屏左右分栏渲染。
+- 手机窄屏下左侧目录侧栏（`.pc-slier-menu-container`）抢占宽度、题目主内容被挤出可视区，进入「学习」后基本只能看到目录、看不到题目。
+- WebView 未配置移动端 viewport 与缩放，页面字号与布局无法自适应。
+
+### 与 1.2.1 的对照
+
+| 项目 | 1.2.1 | 1.2.2 |
+|---|---|---|
+| UA | 桌面 Chrome（保留，避免 SSO 循环） | 不变 |
+| WebView 视口 | 默认（未显式配置） | 显式 `useWideViewPort=false`、`loadWithOverviewMode=false`，开启双指缩放（隐藏缩放按钮） |
+| 学习页布局 | PC 宽屏左右分栏，窄屏下目录挤占题目区 | 注入 `assets/js/mobile-adapt.js`：窄屏（≤900px）强制 `width=device-width` viewport，目录侧栏变为贴边「目录」按钮 + 可折叠抽屉，点击章节自动收起；题目主内容占满屏宽，面包屑/媒体/选项/表格防溢出 |
+| 仅目录页 | 同上一行 | 检测到还没有题目/媒体内容时（`uc-menu-only`）目录全宽显示，不隐藏，避免课程根页白屏 |
+| 注入时机 | 仅 `PageLib.inject` | `WebViewDriver.onPageFinished` 每次加载完成注入 + `PageLib.inject` 兜底 SPA hash 切换（脚本幂等，带 `MutationObserver`） |
+| 自动化兼容 | `player.js` / `auto.js` | 仅改 CSS 布局与 viewport，不改题目 DOM，选择器与坐标点击语义不变 |
+
+### 文件变更
+
+- 新增：`Android/app/src/main/assets/js/mobile-adapt.js`
+- 修改：`Android/app/src/main/java/com/ucampus/companion/driver/PageLib.kt`（加载与兜底注入）、`WebViewDriver.kt`（视口/缩放设置、`onPageFinished` 注入、脚本字段）、`Container.kt`（装配脚本）、`Android/app/build.gradle.kts`（1.2.1 → 1.2.2，versionCode 5 → 6）
+
+### 验证
+
+- `node --check Android/app/src/main/assets/js/mobile-adapt.js`：通过
+- `./gradlew assembleDebug testDebugUnitTest --offline`：BUILD SUCCESSFUL，APK 已含 `assets/js/mobile-adapt.js`
+- 未验证：真机登录状态下的实际布局效果（需本人账号在设备上确认目录抽屉与题目显示）
+
 ## 2.30.0 — 2026-12-23
 
 **主题**：修复“检查更新失败”，并新增 AI 对话更新——`unipus_update_plugin` 工具可下载安装最新 Release（或安装本地已下载的 zip）。

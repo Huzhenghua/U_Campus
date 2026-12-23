@@ -2,6 +2,7 @@ package com.ucampus.companion.ui
 
 import androidx.lifecycle.ViewModel
 import com.ucampus.companion.Container
+import com.ucampus.companion.automation.HumanPacing
 import com.ucampus.companion.core.AiConfig
 import com.ucampus.companion.core.CompanionState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,4 +50,14 @@ class CompanionViewModel : ViewModel() {
   fun askAi() = Container.service.askAi()
   fun updateQuestionDraft(text: String) = Container.service.updateQuestionDraft(text)
   fun clearLogs() = Container.service.clearLogs()
+
+  fun setFastMode(enabled: Boolean) {
+    Container.configStore.saveFast(enabled)
+    HumanPacing.fast = enabled || runCatching { System.getProperty("ucampus.fast") == "1" }.getOrDefault(false)
+  }
+
+  fun fastMode(): Boolean = HumanPacing.fast
+
+  fun hasSeenGuide(): Boolean = Container.configStore.hasSeenGuide()
+  fun markGuideSeen() = Container.configStore.markGuideSeen()
 }

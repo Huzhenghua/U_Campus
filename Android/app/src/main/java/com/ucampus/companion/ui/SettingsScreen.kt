@@ -16,6 +16,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
   var temperature by remember(state.aiConfig) { mutableStateOf(state.aiConfig.temperature.toString()) }
   var showImport by remember { mutableStateOf(false) }
   var showExport by remember { mutableStateOf(false) }
+  var fastMode by remember { mutableStateOf(vm.fastMode()) }
 
   LazyColumn(
     modifier = Modifier.fillMaxWidth(),
@@ -139,10 +141,32 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
           Text("关于移动端驱动", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
           Text(
             "自动化通过 WebView 驱动（页面内 evaluateJavascript + fetch）实现，与 Windows 端\n" +
-              "CdpAutomationDriver 同构。后续可替换为 UiAutomator2 / Mobilewright，业务层不变。",
+              "CdpAutomationDriver 同构。点击/滑动通过 dispatchTouchEvent 注入原生 MotionEvent，\n" +
+              "页面收到 isTrusted=true 的可信触摸事件，配合拟人节奏与路径巡检降低风控。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+          ) {
+            Column(Modifier.weight(1f)) {
+              Text("快速模式（跳过拟人等待）", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                "仅用于调试，日常请关闭",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = fastMode,
+              onCheckedChange = {
+                fastMode = it
+                vm.setFastMode(it)
+              },
+            )
+          }
         }
       }
     }

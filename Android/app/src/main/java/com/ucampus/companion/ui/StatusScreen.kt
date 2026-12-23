@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ucampus.companion.core.CompanionState
@@ -58,23 +57,18 @@ fun StatusScreen(state: CompanionState, vm: CompanionViewModel) {
 @Composable
 private fun SummaryCard(done: Int, todo: Int, relearn: Int, onRefresh: () -> Unit) {
   SectionCard("学习状态总览") {
-    Row(horizontalArrangement = Arrangement.SpaceBetween) {
-      StatusBadge("已学习 $done", Color(0xFF34D399))
-      StatusBadge("未学习 $todo", MaterialTheme.colorScheme.onSurfaceVariant)
-      StatusBadge("需重学 $relearn", MaterialTheme.colorScheme.error)
-      TextButton(onClick = onRefresh) { Text("刷新", style = MaterialTheme.typography.labelSmall) }
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      StatusPill("已学习 $done", AppPalette.Success, Modifier.weight(1f))
+      StatusPill("未学习 $todo", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
+      StatusPill("需重学 $relearn", AppPalette.Danger, Modifier.weight(1f))
+      TextButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text("刷新", style = MaterialTheme.typography.labelSmall)
+      }
     }
   }
-}
-
-@Composable
-private fun StatusBadge(label: String, color: Color) {
-  Text(
-    label,
-    style = MaterialTheme.typography.labelLarge,
-    color = color,
-    fontWeight = FontWeight.Bold,
-  )
 }
 
 @Composable
@@ -127,21 +121,8 @@ private fun StatusTaskItem(task: TaskItem, isCompleted: Boolean, vm: CompanionVi
       Text(
         if (isCompleted) "已完成" else "待完成",
         style = MaterialTheme.typography.labelSmall,
-        color = if (isCompleted) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (isCompleted) AppPalette.Success else MaterialTheme.colorScheme.onSurfaceVariant,
       )
-    }
-  }
-}
-
-@Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-  ) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-      content()
     }
   }
 }

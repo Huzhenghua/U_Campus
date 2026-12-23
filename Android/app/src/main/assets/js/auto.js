@@ -28,8 +28,8 @@
     return { ok: true, tag: target.tagName, text: String(target.innerText || '').slice(0, 40) };
   }
 
-  /** 按文本正则点击一个可见按钮/可点元素；返回是否点中。 */
-  function clickText(pattern, opts) {
+  /** 按文本正则定位一个可见按钮/可点元素的中心坐标（不触发点击，供原生可信触摸使用）。 */
+  function textTarget(pattern, opts) {
     const re = pattern instanceof RegExp ? pattern : new RegExp(String(pattern), 'i');
     const limit = opts && opts.limit ? opts.limit : 400;
     const nodes = document.querySelectorAll('button, [role="button"], a, span, div, li');
@@ -41,15 +41,22 @@
       if (!re.test(text)) continue;
       if (!visible(el)) continue;
       const r = el.getBoundingClientRect();
-      return clickPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, text: text.slice(0, 40) };
     }
     return { ok: false, error: 'text not found: ' + String(pattern) };
+  }
+
+  /** 按文本正则点击一个可见按钮/可点元素；返回是否点中。 */
+  function clickText(pattern, opts) {
+    const t = textTarget(pattern, opts);
+    if (!t.ok) return t;
+    return clickPoint(t.x, t.y);
   }
 
   function bodyText() {
     return document.body ? String(document.body.innerText || '') : '';
   }
 
-  globalThis.__UC__ = { version: 1, clickPoint, clickText, bodyText, visible };
+  globalThis.__UC__ = { version: 2, clickPoint, clickText, textTarget, bodyText, visible };
   return true;
 })()

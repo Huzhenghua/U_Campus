@@ -1,10 +1,11 @@
 package com.ucampus.companion.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,6 +43,7 @@ import com.ucampus.companion.core.CompanionState
 import com.ucampus.companion.core.CourseItem
 import com.ucampus.companion.core.TaskItem
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
   LazyColumn(
@@ -64,19 +65,6 @@ fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-  ) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-      content()
-    }
-  }
-}
-
-@Composable
 private fun StatusRow(label: String, value: String) {
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
     Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -85,37 +73,76 @@ private fun StatusRow(label: String, value: String) {
 }
 
 @Composable
-private fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
-  Box(
-    modifier
-      .fillMaxWidth()
-      .height(6.dp)
-      .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
-  ) {
-    if (fraction > 0f) {
-      Box(
-        Modifier
-          .fillMaxWidth(fraction.coerceIn(0f, 1f))
-          .height(6.dp)
-          .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
+private fun StatusCard(state: CompanionState) {
+  // 两张卡片必须在同一个 Column 内纵向排列，否则在 LazyColumn 的单个 item 中会相互重叠
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    BrandOverviewCard(state)
+    SectionCard("账号与配置") {
+      StatusRow("登录", if (state.loggedIn) state.userName.ifBlank { "已登录" } else "未登录")
+      StatusRow("学校", state.userSchool.ifBlank { "—" })
+      StatusRow(
+        "AI 答题",
+        if (state.aiConfig.configured) "${state.aiConfig.model} @ ${state.aiConfig.baseUrlOrigin}" else "未配置",
       )
     }
   }
 }
 
 @Composable
-private fun StatusCard(state: CompanionState) {
-  SectionCard("运行状态") {
-    StatusRow("登录", if (state.loggedIn) state.userName.ifBlank { "已登录" } else "未登录")
-    StatusRow("学校", state.userSchool.ifBlank { "—" })
-    StatusRow("必修进度", "${state.requiredDone}/${state.requiredTotal}")
-    StatusRow(
-      "AI 答题",
-      if (state.aiConfig.configured) "${state.aiConfig.model} @ ${state.aiConfig.baseUrlOrigin}" else "未配置",
-    )
+private fun BrandOverviewCard(state: CompanionState) {
+  // 顶部品牌概览：状态徽章 + 必修进度条，一屏掌握整体情况
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    shape = AppShapes.Card,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            "U校园 · 学习助手",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            "仅处理必修内容 · 安卓端",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+          )
+        }
+        StatusPill(
+          if (state.loggedIn) "已登录" else "未登录",
+          if (state.loggedIn) AppPalette.Success else AppPalette.Warning,
+        )
+      }
+      val fraction = if (state.requiredTotal == 0) 0f else state.requiredDone.toFloat() / state.requiredTotal
+      AppProgressBar(fraction)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+          "必修进度 ${state.requiredDone}/${state.requiredTotal}",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+          fontWeight = FontWeight.SemiBold,
+        )
+        if (state.requiredTotal > 0) {
+          Text(
+            "${(fraction * 100).toInt()}%",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
+        }
+      }
+    }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LoginCard(state: CompanionState, vm: CompanionViewModel) {
   SectionCard("登录") {
@@ -125,17 +152,18 @@ private fun LoginCard(state: CompanionState, vm: CompanionViewModel) {
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = vm::openLogin) { Text("打开登录窗口") }
       OutlinedButton(onClick = vm::checkLogin) { Text("我已登录，检查状态") }
     }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CourseCard(state: CompanionState, vm: CompanionViewModel) {
   SectionCard("课程") {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedButton(onClick = vm::refreshCourses) { Text("刷新课程") }
       OutlinedButton(onClick = vm::openCourseManagement) { Text("打开课程页") }
     }
@@ -184,11 +212,12 @@ private fun CourseRow(course: CourseItem, selected: Boolean, onSelect: () -> Uni
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
   val auto = state.auto
   SectionCard("自动学习") {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = { vm.startAuto() }, enabled = !auto.running) { Text("开始自动学习") }
       OutlinedButton(onClick = vm::stopAuto, enabled = auto.running) { Text("停止") }
       OutlinedButton(onClick = vm::refreshTasks) { Text("刷新进度") }
@@ -210,7 +239,7 @@ private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
         )
       }
       if (auto.mediaDuration > 0) {
-        ProgressBar((auto.mediaCurrent / auto.mediaDuration).toFloat())
+        AppProgressBar((auto.mediaCurrent / auto.mediaDuration).toFloat())
         Text(
           "播放 ${fmtTime(auto.mediaCurrent)} / ${fmtTime(auto.mediaDuration)} @${auto.rate}x",
           style = MaterialTheme.typography.labelSmall,
@@ -257,7 +286,7 @@ private fun fmtTime(sec: Double): String {
 private fun TaskQueueCard(state: CompanionState, vm: CompanionViewModel) {
   if (state.tasks.isEmpty()) return
   SectionCard("必修任务队列（${state.requiredDone}/${state.requiredTotal}）") {
-    ProgressBar(if (state.requiredTotal == 0) 0f else state.requiredDone.toFloat() / state.requiredTotal)
+    AppProgressBar(if (state.requiredTotal == 0) 0f else state.requiredDone.toFloat() / state.requiredTotal)
     LazyColumn(
       modifier = Modifier.fillMaxWidth().height(taskListHeight(state.tasks.size)),
       verticalArrangement = Arrangement.spacedBy(6.dp),

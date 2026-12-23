@@ -36,6 +36,19 @@ interface AutomationDriver {
 
   /** 清除缓存的学习页会话凭据（账号切换时调用，避免用旧 token 读进度）。 */
   fun clearPlayerAuth()
+
+  /**
+   * 可信触摸点击：CSS 像素坐标（相对 WebView 视口），由原生 MotionEvent 派发，
+   * 页面收到的是 isTrusted=true 的 touch/click。返回 false 表示驱动不支持，
+   * 调用方应降级到页面内合成点击（__UC__.clickPoint）。
+   */
+  suspend fun tap(cssX: Double, cssY: Double, shouldStop: () -> Boolean = { false }): Boolean = false
+
+  /** 可信触摸滑动（CSS 像素坐标）；返回 false 表示不支持或已中止。 */
+  suspend fun swipe(
+    fromX: Double, fromY: Double, toX: Double, toY: Double,
+    shouldStop: () -> Boolean = { false },
+  ): Boolean = false
 }
 
 /** 页面内 fetch 的结果；status=0 表示 JS 侧异常。 */

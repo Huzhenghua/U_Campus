@@ -3,6 +3,7 @@ package com.ucampus.companion
 import android.app.Application
 import android.webkit.CookieManager
 import com.ucampus.companion.automation.CompanionService
+import com.ucampus.companion.automation.HumanPacing
 import com.ucampus.companion.core.CompanionState
 import com.ucampus.companion.core.ConfigStore
 import com.ucampus.companion.core.LogBus
@@ -42,8 +43,10 @@ object Container {
     if (::service.isInitialized) return
     logBus = LogBus()
     configStore = ConfigStore(app)
+    HumanPacing.fast = configStore.loadFast() || HumanPacing.fast
     PageLib.init(app)
     driver = WebViewDriver()
+    driver.mobileAdaptScript = PageLib.mobileAdaptScript()
     val provider = OpenAICompatibleProvider { configStore.loadAi() }
     service = CompanionService(
       driver = driver,
