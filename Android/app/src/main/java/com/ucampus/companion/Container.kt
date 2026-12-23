@@ -48,16 +48,22 @@ object Container {
     driver = WebViewDriver()
     driver.mobileAdaptScript = PageLib.mobileAdaptScript()
     val provider = OpenAICompatibleProvider { configStore.loadAi() }
+    val versionName = runCatching {
+      app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
     service = CompanionService(
       driver = driver,
       provider = provider,
       configStore = configStore,
       logBus = logBus,
       cookieHeader = { CookieManager.getInstance().getCookie(COOKIE_HOST).orEmpty() },
+      appVersion = versionName,
     )
     uiState = combine(service.state, logBus.logs, driver.url) { state, logs, url ->
       state.copy(logs = logs, webUrl = url)
     }.stateIn(scope, SharingStarted.Eagerly, service.state.value)
     scope.launch { logBus.add("appReady") }
+    // 每次运行同时检查更新（与 DSH 插件更新通道分开，仅识别 android-v* Release）
+    service.checkUpdate(manual = false)
   }
 }

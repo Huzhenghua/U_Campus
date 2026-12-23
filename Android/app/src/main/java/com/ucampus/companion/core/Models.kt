@@ -130,6 +130,7 @@ data class CompanionState(
   val answering: Boolean = false,
   val answerError: String = "",
   val webUrl: String = "",
+  val update: UpdateInfo = UpdateInfo(),
 ) {
   val requiredTotal: Int get() = tasks.size
   val requiredDone: Int get() = tasks.count { it.complete }

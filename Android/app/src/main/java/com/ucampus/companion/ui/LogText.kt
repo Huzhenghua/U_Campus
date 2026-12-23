@@ -39,6 +39,11 @@ object LogText {
     "autoNeedLogin" to "登录信息缺失，请先在「学习」页完成登录",
     "refreshTasksCalled" to "开始刷新任务目录（ssoId={ssoId}, courseId={courseId}）",
     "refreshBusy" to "跳过本次刷新：{detail}",
+    "updateChecking" to "正在检查更新…",
+    "updateAvailable" to "发现新版本 {version}（当前 {current}）",
+    "updateLatest" to "已是最新版本（{version}）",
+    "updateNoRelease" to "暂无 Android 客户端 Release（当前 {version}）",
+    "updateFailed" to "检查更新失败：{detail}",
   "tasksLoaded" to "必修任务已刷新：共 {count} 项，待完成 {pending} 项",
     "tasksFailed" to "刷新必修任务失败：{detail}",
   )

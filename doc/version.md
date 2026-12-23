@@ -1,5 +1,39 @@
 ﻿# 版本迭代记录
 
+## Android 1.3.0 — 2026-12-23
+
+**主题**：设置页新增「应用更新」检查（启动自动检查）与「文档」入口，帮助文档移入设置，并与 DSH 插件更新通道分离。
+
+### 与 1.2.7 的对照
+
+| 项目 | 1.2.7 | 1.3.0 |
+|---|---|---|
+| 帮助入口 | 底部栏固定「帮助」问号按钮 | 移到「设置 → 文档 → 使用教程 / 帮助文档」；底部栏恢复 5 个 Tab |
+| 设置页文档 | 无 | 新增「文档」卡片：使用教程、GitHub 仓库、更新日志 / Releases、项目说明 README、问题反馈 Issues（打开外部浏览器） |
+| 更新检查 | 无 | 新增「应用更新」卡片：显示当前版本与检查结果，支持手动「检查更新」；发现新版本显示「下载 APK」「查看 Release」 |
+| 启动检查 | 无 | 每次应用启动自动检查一次（`Container` 初始化时调用 `service.checkUpdate()`），结果写入运行日志 |
+| 与插件隔离 | — | 只识别 tag 前缀 `android-v*` 的 Release 及 `.apk` 附件，忽略插件 `v2.x` 发布与 zip；独立文件 `UpdateChecker.kt`，不复用插件更新代码 |
+| 失败回退 | — | GitHub API 失败时回退解析 `github.com/Huzhenghua/U_Campus/releases` 页面中的 `android-v*` tag |
+| 版本号 | versionCode 11 / 1.2.7 | versionCode 12 / 1.3.0 |
+
+### 变更文件
+
+- `core/UpdateChecker.kt`（新增）：`UpdateInfo`、`UpdateChecker`（版本比较、API/HTML 解析、更新检查、独立常量）。
+- `core/Models.kt`：`CompanionState` 新增 `update: UpdateInfo`。
+- `automation/CompanionService.kt`：构造新增 `appVersion`；新增 `checkUpdate(manual)`，写入状态并记录 `updateChecking/updateAvailable/updateLatest/updateNoRelease/updateFailed` 日志。
+- `Container.kt`：读取应用 `versionName`，启动时自动调用 `service.checkUpdate(manual = false)`。
+- `ui/CompanionViewModel.kt`：新增 `checkUpdate()`。
+- `ui/SettingsScreen.kt`：新增「应用更新」「文档」卡片与 `DocRow`、`updateStatusText`；参数新增 `onOpenGuide`。
+- `ui/RootScreen.kt`：移除底部固定「帮助」按钮，`SettingsScreen` 传入 `onOpenGuide = { showGuide = true }`。
+- `ui/LogText.kt`：新增更新检查相关中文日志文案。
+- `app/build.gradle.kts`：versionCode 12 / versionName 1.3.0。
+- `app/src/test/.../UpdateCheckerTest.kt`（新增）：版本比较、API 过滤插件 Release、HTML 回退解析单测。
+
+### 验证
+
+- `assembleDebug` + `testDebugUnitTest` 通过；真机安装 1.3.0 并启动，日志 `appReady` → `updateNoRelease {version=1.3.0}`（GitHub API 可达，无 android-v* Release 时正确忽略插件 v2.x 发布）。
+- 真机创建 `android-v1.3.0` Release 后，后续启动应能识别为最新版本。
+
 ## Android 1.2.7 — 2026-12-23
 
 **主题**：底部新增「帮助」入口随时重看教程，修复总览页品牌卡片与「账号与配置」卡片重叠。

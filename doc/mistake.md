@@ -35,6 +35,19 @@
 | 27 | 2026-12-23 | `Android/.../assets/js/mobile-adapt.js` | 学习页适配选择器猜错（`.pc-slier-menu-container` 不存在）、外层改 `display:block` 致题目高度塌缩为 0 | 已解决 |
 | 28 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | `FlowRow` 报实验性 API 编译错误（`@OptIn` 未覆盖到使用它的 Composable） | 已解决 |
 | 29 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | 品牌概览卡片与「账号与配置」卡片重叠（同一 `LazyColumn item` 内并列两张 Card 缺少纵向容器） | 已解决 |
+| 30 | 2026-12-23 | `Android` 构建 | `AAPT2 ... Daemon startup failed`（`processDebugResources` 失败） | 已解决 |
+
+## #30 AAPT2 Daemon startup failed
+
+**现象**：增量构建时 `:app:processDebugResources` 失败，报 `AAPT2 aapt2-8.7.3-... Daemon #0: Daemon startup failed`。
+
+**原因**：Gradle 守护进程里残留的 AAPT2 守护进程异常（环境瞬时问题），并非代码错误。
+
+**修复**：`gradle --stop` 停止 Gradle 守护进程并结束残留 `aapt2` 进程，再重新 `:app:assembleDebug :app:testDebugUnitTest --offline`，构建成功。
+
+**状态**：已解决
+
+---
 
 ## #29 总览页两张卡片重叠
 

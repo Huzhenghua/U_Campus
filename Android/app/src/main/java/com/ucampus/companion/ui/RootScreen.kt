@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.FactCheck
-import androidx.compose.material.icons.outlined.Help
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Login
@@ -93,7 +92,7 @@ fun RootScreen() {
           when (current) {
             Tab.Overview -> OverviewScreen(state = state, vm = vm)
             Tab.Logs -> LogsScreen(state = state, onClear = vm::clearLogs)
-            Tab.Settings -> SettingsScreen(state = state, vm = vm)
+            Tab.Settings -> SettingsScreen(state = state, vm = vm, onOpenGuide = { showGuide = true })
             Tab.Status -> StatusScreen(state = state, vm = vm)
             Tab.Learn -> Unit
           }
@@ -104,7 +103,6 @@ fun RootScreen() {
     BottomBar(
       current = current,
       onSelect = { vm.selectTab(it.name) },
-      onHelp = { showGuide = true },
       modifier = Modifier.align(Alignment.BottomCenter),
     )
 
@@ -121,7 +119,6 @@ fun RootScreen() {
 private fun BottomBar(
   current: Tab,
   onSelect: (Tab) -> Unit,
-  onHelp: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -152,26 +149,6 @@ private fun BottomBar(
           Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
           Text(tab.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
         }
-      }
-      // 固定的帮助入口：随时重新打开使用教程
-      Column(
-        modifier = Modifier
-          .background(
-            color = Color.Transparent,
-            shape = RoundedCornerShape(12.dp),
-          )
-          .clickable(onClick = onHelp)
-          .padding(vertical = 6.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        Icon(
-          Icons.Outlined.Help,
-          contentDescription = "使用教程",
-          tint = MaterialTheme.colorScheme.secondary,
-          modifier = Modifier.size(20.dp),
-        )
-        Text("帮助", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1)
       }
     }
   }

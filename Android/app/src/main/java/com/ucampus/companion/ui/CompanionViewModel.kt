@@ -50,6 +50,7 @@ class CompanionViewModel : ViewModel() {
   fun askAi() = Container.service.askAi()
   fun updateQuestionDraft(text: String) = Container.service.updateQuestionDraft(text)
   fun clearLogs() = Container.service.clearLogs()
+  fun checkUpdate() = Container.service.checkUpdate(manual = true)
 
   fun setFastMode(enabled: Boolean) {
     Container.configStore.saveFast(enabled)

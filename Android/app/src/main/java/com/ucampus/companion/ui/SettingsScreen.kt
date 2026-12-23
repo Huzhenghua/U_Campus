@@ -1,5 +1,6 @@
 package com.ucampus.companion.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,12 +8,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -24,8 +35,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -34,10 +48,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.ucampus.companion.core.AiConfig
 import com.ucampus.companion.core.CompanionState
+import com.ucampus.companion.core.UpdateChecker
+import com.ucampus.companion.core.UpdateInfo
 
 @Composable
-fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
+fun SettingsScreen(state: CompanionState, vm: CompanionViewModel, onOpenGuide: () -> Unit = {}) {
   val clipboard = LocalClipboardManager.current
+  val uriHandler = LocalUriHandler.current
   var baseUrl by remember(state.aiConfig) { mutableStateOf(state.aiConfig.baseUrl) }
   var apiKey by remember(state.aiConfig) { mutableStateOf(state.aiConfig.apiKey) }
   var model by remember(state.aiConfig) { mutableStateOf(state.aiConfig.model) }
@@ -137,6 +154,89 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
     }
     item {
       Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("应用更新", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+          Text(
+            "当前版本 ${state.update.currentVersion.ifBlank { "—" }}",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            updateStatusText(state.update),
+            style = MaterialTheme.typography.bodySmall,
+            color = when {
+              state.update.error.isNotBlank() -> MaterialTheme.colorScheme.error
+              state.update.hasUpdate -> MaterialTheme.colorScheme.primary
+              else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.checkUpdate() }, enabled = !state.update.checking) {
+              Text(if (state.update.checking) "正在检查更新…" else "检查更新")
+            }
+            if (state.update.hasUpdate && state.update.apkUrl.isNotBlank()) {
+              OutlinedButton(onClick = {
+                runCatching { uriHandler.openUri(state.update.apkUrl) }
+              }) { Text("下载 APK") }
+            }
+            if (state.update.hasUpdate && state.update.releaseUrl.isNotBlank()) {
+              OutlinedButton(onClick = {
+                runCatching { uriHandler.openUri(state.update.releaseUrl) }
+              }) { Text("查看 Release") }
+            }
+          }
+          Text(
+            "每次启动应用都会自动检查；仅识别 Android 客户端 Release（tag 前缀 ${UpdateChecker.TAG_PREFIX}），" +
+              "与 DSH 插件的 v2.x 更新通道互不影响（仓库 ${UpdateChecker.REPO}）。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+    item {
+      Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+          Text(
+            "文档",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+          )
+          DocRow(
+            icon = Icons.Outlined.HelpOutline,
+            title = "使用教程 / 帮助文档",
+            subtitle = "登录、自动学习与防风控说明（原底部「帮助」）",
+            onClick = onOpenGuide,
+          )
+          DocRow(
+            icon = Icons.Outlined.Code,
+            title = "GitHub 仓库",
+            subtitle = UpdateChecker.REPO_URL,
+            onClick = { runCatching { uriHandler.openUri(UpdateChecker.REPO_URL) } },
+          )
+          DocRow(
+            icon = Icons.Outlined.History,
+            title = "更新日志 / Releases",
+            subtitle = UpdateChecker.RELEASES_PAGE,
+            onClick = { runCatching { uriHandler.openUri(UpdateChecker.RELEASES_PAGE) } },
+          )
+          DocRow(
+            icon = Icons.Outlined.Description,
+            title = "项目说明 README",
+            subtitle = "${UpdateChecker.REPO_URL}/blob/main/README.md",
+            onClick = { runCatching { uriHandler.openUri("${UpdateChecker.REPO_URL}/blob/main/README.md") } },
+          )
+          DocRow(
+            icon = Icons.Outlined.BugReport,
+            title = "问题反馈 Issues",
+            subtitle = "${UpdateChecker.REPO_URL}/issues",
+            onClick = { runCatching { uriHandler.openUri("${UpdateChecker.REPO_URL}/issues") } },
+          )
+        }
+      }
+    }
+    item {
+      Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text("关于移动端驱动", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
           Text(
@@ -215,6 +315,44 @@ fun SettingsScreen(state: CompanionState, vm: CompanionViewModel) {
         }) { Text("复制") }
       },
       dismissButton = { TextButton(onClick = { showExport = false }) { Text("关闭") } },
+    )
+  }
+}
+
+private fun updateStatusText(info: UpdateInfo): String = when {
+  info.checking -> "正在检查更新…"
+  info.error.isNotBlank() -> "检查更新失败：${info.error}（不影响正常使用）"
+  info.hasUpdate -> "发现新版本 ${info.latestTag.ifBlank { info.latestVersion }}（当前 ${info.currentVersion}）"
+  info.hasRelease -> "已是最新版本（${info.currentVersion}）"
+  info.checked -> "暂无 Android 客户端 Release（当前 ${info.currentVersion}）"
+  else -> "尚未检查更新"
+}
+
+@Composable
+private fun DocRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyMedium)
+      Text(
+        subtitle,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+      )
+    }
+    Icon(
+      Icons.Outlined.ChevronRight,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.size(20.dp),
     )
   }
 }

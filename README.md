@@ -13,6 +13,14 @@
   - 已经手动从仓库 Release 页面下载了 zip：告诉 AI 「用 `C:\...\unipus-study-companion-2.30.0.zip` 更新 U校园插件」（或调用 `unipus_update_plugin` 并传 `zipPath`）→ 直接安装该 zip。
   - 新用户首次安装：能把本仓库放进 DSH 的 profile（`node_modules/@local/unipus-study-companion`，或 zip 解压到该目录）后，再让 AI 说「更新 U校园插件」即可装到最新版。
 
+## Android 客户端
+
+原生 Android 应用（Kotlin + Jetpack Compose + WebView），版本独立于 DSH 插件（tag 前缀 `android-v`，与插件 `v2.x` 更新通道互不影响）。
+
+- **最新版本**：[android-v1.3.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/android-v1.3.0/UcampusCompanion-1.3.0.apk)
+- **全部版本**：[Releases](https://github.com/Huzhenghua/U_Campus/releases)
+- **检查更新**：应用每次启动自动检查；也可在「设置 → 应用更新」手动点击「检查更新」
+
 ## 主要功能
 
 - **仅必修**：只保留 `strategies.required=true` 的正式必修项；非必修内容不会出现在列表、不会被打开或自动处理。
@@ -44,12 +52,19 @@
 ```text
 U_campus/
 ├─ unipus-study-companion/   # DSH 插件源码（Host / Client / lib / 测试）
-├─ dist/                     # 各版本成品 zip（GitHub Releases 附件）
+├─ Android/                  # Android 客户端源码（Kotlin + Compose）
+├─ dist/                     # 各版本成品附件（插件 zip / Android APK）
 ├─ doc/
 │  ├─ version.md             # 版本迭代记录（Release 说明来源）
 │  └─ mistake.md             # 问题与修复记录
 └─ README.md
 ```
+
+## Android 客户端发布记录
+
+| 版本 | 日期 | 发布说明 / 下载 |
+|---|---|---|
+| android-v1.3.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/android-v1.3.0) · [apk](https://github.com/Huzhenghua/U_Campus/releases/download/android-v1.3.0/UcampusCompanion-1.3.0.apk) |
 
 ## 版本发布记录
 

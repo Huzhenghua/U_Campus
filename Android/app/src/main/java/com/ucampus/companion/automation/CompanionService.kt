@@ -9,6 +9,8 @@ import com.ucampus.companion.core.CourseParser
 import com.ucampus.companion.core.LogBus
 import com.ucampus.companion.core.PendingQuiz
 import com.ucampus.companion.core.TaskItem
+import com.ucampus.companion.core.UpdateChecker
+import com.ucampus.companion.core.UpdateInfo
 import com.ucampus.companion.driver.AutomationDriver
 import android.webkit.CookieManager
 import kotlinx.coroutines.CoroutineScope
@@ -33,9 +35,12 @@ class CompanionService(
   private val configStore: ConfigStore,
   private val logBus: LogBus,
   private val cookieHeader: () -> String,
+  private val appVersion: String = "",
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-  private val _state = MutableStateFlow(CompanionState(aiConfig = configStore.loadAi()))
+  private val _state = MutableStateFlow(
+    CompanionState(aiConfig = configStore.loadAi(), update = UpdateInfo(currentVersion = appVersion)),
+  )
   val state: StateFlow<CompanionState> = _state
 
   private var authJwt: String = ""
@@ -330,6 +335,30 @@ class CompanionService(
   }
 
   fun clearLogs() = logBus.clear()
+
+  /**
+   * 检查 Android 客户端更新（与 DSH 插件更新通道分开，只识别 android-v* Release）。
+   * 每次应用启动自动调用一次，设置页也可手动触发。
+   */
+  fun checkUpdate(manual: Boolean = false) {
+    if (_state.value.update.checking) return
+    scope.launch {
+      _state.update { it.copy(update = it.update.copy(checking = true, error = "")) }
+      if (manual) log("updateChecking")
+      val result = UpdateChecker.check(appVersion)
+      _state.update { it.copy(update = result.copy(checking = false)) }
+      when {
+        result.error.isNotBlank() ->
+          log("updateFailed", mapOf("detail" to result.error.take(120)), "warn")
+        result.hasUpdate ->
+          log("updateAvailable", mapOf("version" to result.latestVersion, "current" to result.currentVersion))
+        result.hasRelease ->
+          log("updateLatest", mapOf("version" to result.currentVersion))
+        else ->
+          log("updateNoRelease", mapOf("version" to result.currentVersion))
+      }
+    }
+  }
 
   // ---- 内部实现 ----
 
