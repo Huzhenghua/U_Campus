@@ -57,6 +57,7 @@ class HoursLoop(
     stopped = false
     finished = false
     acquireWakeLock()
+    appContext?.let { HoursService.start(it, "刷课时中：${task.name}") }
     state = HoursState(
       running = true,
       phase = "starting",
@@ -99,6 +100,7 @@ class HoursLoop(
     finished = true
     stopped = true
     releaseWakeLock()
+    appContext?.let { HoursService.stop(it) }
     val now = System.currentTimeMillis()
     val elapsed = if (state.startedAt > 0L) {
       ((now - state.startedAt) / 1000L).toInt().coerceAtLeast(0)
@@ -124,15 +126,7 @@ class HoursLoop(
   }
 
   private suspend fun loop(course: CourseItem, task: TaskItem) {
-    val url = Inventory.playerUrl(course, task.path)
-    driver.open(url)
-    delay(1500)
-    if (currentLeafPath() != task.path) {
-      driver.open(url)
-      delay(1200)
-    }
-    delay(2500)
-    PageLib.inject(driver)
+    openTask(course, task)
     publish { it.copy(phase = "running", detail = "驻留中") }
 
     var nextPulseAt = System.currentTimeMillis() + activityDelay()
@@ -178,18 +172,79 @@ class HoursLoop(
         if (currentLeafPath() != task.path) {
           publish { it.copy(redirectCount = it.redirectCount + 1) }
           log("hoursPageRestored", mapOf("name" to task.name))
-          driver.open(url)
-          delay(1200)
-          if (currentLeafPath() != task.path) {
-            driver.open(url)
-            delay(1200)
-          }
-          delay(2500)
-          PageLib.inject(driver)
+          openTask(course, task)
+          publish { it.copy(detail = "驻留中") }
         }
       }
       delay(500)
     }
+  }
+
+  /** 打开任务页并等待播放器就绪（与 AutoLoop.openTask 一致：处理 hash 路由、解卡“程序正在初始化”、关闭提示弹窗）。 */
+  private suspend fun openTask(course: CourseItem, task: TaskItem) {
+    val url = Inventory.playerUrl(course, task.path)
+    driver.open(url)
+    delay(1200)
+    if (currentLeafPath() != task.path) {
+      // 当前页面的路由同步可能覆盖 hash，再导航一次确保落到目标任务
+      driver.open(url)
+      delay(1200)
+    }
+    // 让 SPA 完成 hash 路由切换；过早刷新会被平台重置到 Unit 1 第一个视频
+    delay(2500)
+    PageLib.inject(driver)
+    val quick = QuizSolver.snapshot(driver)
+    if (quick == null || quick.optBoolean("initializing")) {
+      // 平台从裸地址/跨页进入时会一直卡在“程序正在初始化”，hash 稳定后强制刷新解卡
+      log("hoursTaskReload", mapOf("name" to task.name), "warn")
+      driver.reload()
+      delay(4500)
+    }
+    var snap = waitPlayerReady(30_000)
+    if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
+      if (currentLeafPath() != task.path) {
+        driver.open(url)
+        delay(1800)
+      }
+      if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
+        log("hoursTaskReload", mapOf("name" to task.name), "warn")
+        driver.reload()
+        delay(4500)
+        snap = waitPlayerReady(30_000)
+      }
+    }
+    if (snap?.optBoolean("initializing") == true) {
+      throw IllegalStateException("学习页面一直停在“程序正在初始化”")
+    }
+    // 部分学习提示弹窗会在正文渲染后稍晚出现
+    delay(1200)
+    repeat(4) {
+      if (stopped) return
+      val current = QuizSolver.snapshot(driver) ?: return@repeat
+      if (!current.optBoolean("noticeVisible")) return@repeat
+      QuizSolver.dismissNotice(driver) { stopped }
+      delay(700)
+    }
+  }
+
+  /** 等待播放器真正就绪（与 AutoLoop.waitPlayerReady 判定一致）。 */
+  private suspend fun waitPlayerReady(timeoutMs: Long): JSONObject? {
+    val started = System.currentTimeMillis()
+    var last: JSONObject? = null
+    while (!stopped && System.currentTimeMillis() - started < timeoutMs) {
+      runCatching { PageLib.inject(driver) }
+      val snap = QuizSolver.snapshot(driver)
+      if (snap != null) {
+        last = snap
+        val mainText = snap.optString("mainText", "")
+        val loadingTail = mainText == "加载中" || mainText.endsWith("加载中")
+        if (snap.optBoolean("isPlayer") && !snap.optBoolean("initializing") &&
+          mainText.length > 80 && !loadingTail
+        ) return snap
+      }
+      delay(700)
+    }
+    return last
   }
 
   private fun activityDelay(): Long = 20_000L + Random.nextLong(0L, 20_000L)

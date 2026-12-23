@@ -1,5 +1,37 @@
 ﻿# 版本迭代记录
 
+## Android 1.4.3 — 2026-12-24
+
+**主题**：修复刷课时卡在“程序正在初始化”；锁屏/息屏后真正持续刷课时（对抗国产 ROM 冻结）。
+
+### 与 1.4.1 的对照
+
+| 项目 | 1.4.1 | 1.4.3 |
+|---|---|---|
+| 进入任务页 | 简化 `driver.open + delay`，常卡在“程序正在初始化” | 新增 `HoursLoop.openTask()`/`waitPlayerReady()`（与 AutoLoop 一致）：hash 落点校验、卡初始化时 `reload()` 解卡、等待播放器就绪、关闭提示弹窗；首次打开与重定向恢复都走该流程，新增日志 `hoursTaskReload` |
+| 锁屏后台存活 | 仅 `PARTIAL_WAKE_LOCK`，锁屏后进程被冻结、唤醒锁被 DISABLED | 新增前台服务 `HoursService`（常驻通知，类型 `specialUse\\|mediaPlayback`）+ 静音 `AudioTrack`（8kHz 全零、音量 0、不抢音频焦点）使系统判定 `active audio`，vivo `GreezeManager` 不再按 `screen_off` 冻结；保留唤醒锁 |
+| 锁屏交互 | 跳过真实手势 | 保持不变（`isKeyguardLocked` 时用页面内 JS 点击/滚动/事件） |
+| 电池优化 | 无 | 开始刷课时若未在白名单，弹系统「忽略电池优化」授权；`MainActivity` 刷课时期间 `setShowWhenLocked(true)`，停止后恢复 |
+| 停止清理 | 释放唤醒锁 | 额外停止静音音轨、停止前台服务、恢复 `showWhenLocked(false)` |
+| 版本号 | versionCode 15 / 1.4.1 | versionCode 17 / 1.4.3（1.4.2 为中间构建，未单独发布） |
+
+### 变更文件
+
+- `automation/HoursLoop.kt`：新增 `openTask`、`waitPlayerReady`；`loop` 与重定向恢复改走 `openTask`；启动/结束时启停 `HoursService`。
+- `automation/HoursService.kt`（新增）：前台服务（常驻通知）+ 静音音轨保活。
+- `automation/CompanionService.kt`：构造传入 `appContext`；`startHours` 前请求忽略电池优化。
+- `MainActivity.kt`：根据 `state.hours.running` 切换 `setShowWhenLocked`。
+- `AndroidManifest.xml`：`WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`、`FOREGROUND_SERVICE_SPECIAL_USE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK` 权限与 `HoursService` 声明。
+- `Container.kt`：传递 `appContext`。
+- `ui/LogText.kt`：新增 `hoursTaskReload` 文案。
+- `app/build.gradle.kts`：versionCode 17 / versionName 1.4.3。
+
+### 验证（vivo 真机）
+
+- 点「开始刷课时」→ `hoursStarted` → `hoursTaskReload`（解卡）→ 界面显示 `驻留中 · 已挂 00:50 · 活动 1 次`，不再卡在初始化。
+- 锁屏 50 秒后：`Ucampus:Hours` 仍为 `ACQ ... isFrozen=false`，系统策略 `PolicyMaker reason=active audio`；解锁后显示 `已挂 02:12 · 活动 3 次`（锁屏期间活动计数持续增加）。
+- 点「停止」→ `hoursStopping` / `hoursStopped {elapsed=2分40秒}`，前台服务停止、唤醒锁释放。
+
 ## Android 1.4.1 — 2026-12-24
 
 **主题**：刷课时支持锁屏/息屏继续运行；定时时长改为用户自定义。

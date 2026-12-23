@@ -55,6 +55,7 @@ object LogText {
     "hoursIdleDismissed" to "已关闭挂机提示：{name}",
     "hoursMediaResumed" to "已恢复暂停的媒体：{name}",
     "hoursPageRestored" to "页面被重定向，已重新打开任务页：{name}",
+    "hoursTaskReload" to "学习页卡在初始化，已强制刷新解卡：{name}",
     "hoursNoTask" to "暂无可刷课时的必修任务，请先刷新课程进度",
     "hoursAutoBusy" to "自动学习进行中，无法开始刷课时",
     "autoHoursBusy" to "刷课时进行中，无法开始自动学习",

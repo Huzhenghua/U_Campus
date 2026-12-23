@@ -37,6 +37,30 @@
 | 29 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | 品牌概览卡片与「账号与配置」卡片重叠（同一 `LazyColumn item` 内并列两张 Card 缺少纵向容器） | 已解决 |
 | 30 | 2026-12-23 | `Android` 构建 | `AAPT2 ... Daemon startup failed`（`processDebugResources` 失败） | 已解决 |
 | 31 | 2026-12-24 | `Android/.../VocabPracticeTest.kt` | 新增单测两处断言错误：`getString("value")` 取到 JSONArray；测试任务 `tab` 默认值让 quiz 进入优选池 | 已解决 |
+| 32 | 2026-12-24 | `Android/.../HoursLoop.kt` | 点「开始刷课时」后卡在“程序正在初始化”，未真正进入学习页（简化版打开流程缺少 hash 校验与 reload 解卡） | 已解决 |
+| 33 | 2026-12-24 | `Android/.../HoursService.kt` | 锁屏后刷课时被 vivo 系统冻结（`GreezeManager freezeUid reason=screen_off`，唤醒锁被 DISABLED），计时/活动中断 | 已解决 |
+
+## #33 锁屏后刷课时被 vivo 冻结
+
+**现象**：真机（vivo）开始刷课时后按电源键锁屏，约 30 秒后 `dumpsys power` 显示 `Ucampus:Hours` 变为 `DISABLED (isFrozen=true)`，日志停止；解锁后才恢复。
+
+**原因**：vivo 的 `GreezeManager` 按 `PolicyMaker reason=freeze_able` 在 `screen_off` 时冻结应用。即使已持有 `PARTIAL_WAKE_LOCK` 并启动前台服务（`isForeground=true`），仍会被按 `reason=screen_off` 冻结。
+
+**修复**：1）`HoursService` 声明 `foregroundServiceType="specialUse|mediaPlayback"` 并声明 `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 权限；2）服务运行期间用 `AudioTrack` 循环播放 8kHz 全零静音（音量 0，不申请音频焦点），系统判定为 `active audio`，不再冻结；3）`MainActivity` 在刷课时期间 `setShowWhenLocked(true)`；4）开始刷课时若未加入电池优化白名单，弹系统「忽略电池优化」授权。停止时释放音轨/唤醒锁/前台服务并恢复 `setShowWhenLocked(false)`。
+
+**验证**：锁屏 50 秒后 `Ucampus:Hours` 仍为 `ACQ ... isFrozen=false`，`PolicyMaker reason=active audio`；解锁后界面显示 `驻留中 · 已挂 02:12 · 活动 3 次`，再点停止输出 `hoursStopped`，前台服务停止、唤醒锁释放。
+
+**状态**：已解决
+
+## #32 刷课时卡在“程序正在初始化”
+
+**现象**：点击「开始刷课时」后日志只有 `hoursStarted`，页面一直停在“程序正在初始化”，无法进入任务页。
+
+**原因**：`HoursLoop.loop()` 只做了简化的 `driver.open(url) + delay`，未像 `AutoLoop.openTask()` 那样在 hash 路由稳定后检测初始化并 `reload()` 解卡。
+
+**修复**：在 `HoursLoop` 中新增与 `AutoLoop` 一致的 `openTask()` / `waitPlayerReady()`（hash 落点校验、卡初始化时 `reload()` 解卡、等待播放器就绪、关闭提示弹窗），首次打开与重定向恢复都改走 `openTask()`，新增日志 `hoursTaskReload`。
+
+**状态**：已解决
 
 ## #31 VocabPracticeTest 单测断言错误
 

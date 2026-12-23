@@ -13,6 +13,7 @@ import com.ucampus.companion.core.UpdateChecker
 import com.ucampus.companion.core.UpdateInfo
 import com.ucampus.companion.driver.AutomationDriver
 import android.content.Context
+import android.os.PowerManager
 import android.webkit.CookieManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -226,8 +227,23 @@ class CompanionService(
       log("hoursNoTask", tone = "warn")
       return
     }
+    requestIgnoreBatteryOptimizations()
     if (!hoursLoop.start(course, _state.value.tasks, minutes)) {
       log("hoursNoTask", tone = "warn")
+    }
+  }
+
+  /** 未加入电池优化白名单时，弹出系统“忽略电池优化”授权，减少锁屏被冻结的概率。 */
+  private fun requestIgnoreBatteryOptimizations() {
+    val context = appContext?.applicationContext ?: return
+    runCatching {
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      if (pm.isIgnoringBatteryOptimizations(context.packageName)) return
+      val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = android.net.Uri.parse("package:${context.packageName}")
+        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
     }
   }
 

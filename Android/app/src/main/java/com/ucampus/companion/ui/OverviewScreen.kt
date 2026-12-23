@@ -337,8 +337,8 @@ private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
     } else {
       Text(
         "随机选择一个必修任务页驻留计时，每 20~40 秒自动做拟人活动（滑动/滚动/关提示/恢复媒体）防止挂机检测；" +
-          "页面被跳转时自动重新打开。运行期间持有唤醒锁，锁屏/息屏后仍可继续计时（锁屏时改用页面内活动）。" +
-          "与自动学习共用学习页，不能同时运行。",
+          "页面被跳转时自动重新打开。运行期间持有唤醒锁并常驻前台服务，锁屏/息屏后仍可继续计时（锁屏时改用页面内活动）。" +
+          "若仍被系统后台清理，请在系统电池设置中允许本应用「后台高耗电」。与自动学习共用学习页，不能同时运行。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
