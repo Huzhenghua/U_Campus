@@ -55,6 +55,7 @@ fun OverviewScreen(state: CompanionState, vm: CompanionViewModel) {
     item { LoginCard(state, vm) }
     item { CourseCard(state, vm) }
     item { AutoCard(state, vm) }
+    item { HoursCard(state, vm) }
     item { TaskQueueCard(state, vm) }
     state.pendingQuiz?.let { quiz ->
       item { TakeOverCard(state, quiz.title, quiz.message, vm) }
@@ -218,7 +219,7 @@ private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
   val auto = state.auto
   SectionCard("自动学习") {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Button(onClick = { vm.startAuto() }, enabled = !auto.running) { Text("开始自动学习") }
+      Button(onClick = { vm.startAuto() }, enabled = !auto.running && !state.hours.running) { Text("开始自动学习") }
       OutlinedButton(onClick = vm::stopAuto, enabled = auto.running) { Text("停止") }
       OutlinedButton(onClick = vm::refreshTasks) { Text("刷新进度") }
       OutlinedButton(onClick = vm::openStatusScreen) { Text("查看进度") }
@@ -263,6 +264,79 @@ private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
+  val hours = state.hours
+  SectionCard("刷课时") {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(onClick = { vm.startHours() }, enabled = !hours.running && !state.auto.running) { Text("开始刷课时") }
+      OutlinedButton(onClick = { vm.startHours(30) }, enabled = !hours.running && !state.auto.running) { Text("刷 30 分钟") }
+      OutlinedButton(onClick = vm::stopHours, enabled = hours.running) { Text("停止") }
+    }
+    if (hours.running || hours.phase != "idle") {
+      val label = HOURS_PHASE_LABEL[hours.phase] ?: hours.phase
+      Text(
+        "$label · 已挂 ${fmtDuration(hours.elapsedSeconds)}" +
+          (if (hours.timed) " · 剩余 ${fmtDuration(hours.remainingSeconds)}" else " · 不限时") +
+          " · 活动 ${hours.activityCount} 次",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (hours.running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (hours.taskName.isNotBlank()) {
+        Text(
+          "驻留：${hours.taskName}" +
+            if (hours.unitLabel.isNotBlank()) "（${hours.unitLabel}）" else "" +
+            if (hours.detail.isNotBlank()) " · ${hours.detail}" else "",
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 2,
+        )
+      }
+      if (hours.idleDismissed > 0 || hours.mediaResumed > 0 || hours.redirectCount > 0) {
+        Text(
+          "已关闭挂机提示 ${hours.idleDismissed} 次 · 已恢复媒体 ${hours.mediaResumed} 次 · 重开页面 ${hours.redirectCount} 次",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (hours.error.isNotBlank()) {
+        Text(hours.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+      }
+      if (hours.running) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+          Text("刷课时运行中（建议保持屏幕常亮）", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+    } else {
+      Text(
+        "随机选择一个必修任务页驻留计时，每 20~40 秒自动做拟人活动（滑动/滚动/关提示/恢复媒体）防止挂机检测；" +
+          "页面被跳转时自动重新打开。与自动学习共用学习页，不能同时运行。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+private val HOURS_PHASE_LABEL = mapOf(
+  "idle" to "空闲",
+  "starting" to "启动中",
+  "running" to "驻留中",
+  "stopping" to "停止中",
+  "stopped" to "已停止",
+  "finished" to "定时结束",
+  "failed" to "出错",
+)
+
+private fun fmtDuration(seconds: Int): String {
+  val total = seconds.coerceAtLeast(0)
+  val h = total / 3600
+  val m = (total % 3600) / 60
+  val s = total % 60
+  return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
 private val PHASE_LABEL = mapOf(
   "idle" to "空闲",
   "starting" to "启动中",
@@ -291,7 +365,9 @@ private fun TaskQueueCard(state: CompanionState, vm: CompanionViewModel) {
       modifier = Modifier.fillMaxWidth().height(taskListHeight(state.tasks.size)),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      items(state.tasks, key = { it.id }) { task -> TaskRow(task, state.auto.taskId == task.id, vm) }
+      items(state.tasks, key = { it.id }) { task ->
+        TaskRow(task, state.auto.taskId == task.id || (state.hours.running && state.hours.taskId == task.id), vm)
+      }
     }
   }
 }
@@ -417,8 +493,8 @@ private fun ScopeCard() {
   SectionCard("本版范围") {
     Text(
       "已实现：登录、课程/进度读取、必修队列、视频播放监护（末尾随机快进）、阅读驻留、词汇卡翻页、" +
-        "练习 AI 作答与手动接管、提交与进度刷新。\n" +
-        "未实现：词汇学练（移动端专用接口，当前按“手机端题”跳过）、刷课时、关机。",
+        "词汇学练（移动端接口直连完成）、练习 AI 作答与手动接管、提交与进度刷新、刷课时（驻留+拟人活动）。\n" +
+        "未实现：关机。",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

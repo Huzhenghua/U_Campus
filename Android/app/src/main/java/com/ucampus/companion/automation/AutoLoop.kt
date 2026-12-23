@@ -40,6 +40,7 @@ class AutoLoop(
   private var tutorial: CourseItem? = null
   private var ssoId: String = ""
   private var token: String = ""
+  private var courseVersion: Int = 0
   private var state = AutoState()
 
   val running: Boolean get() = job?.isActive == true
@@ -106,6 +107,7 @@ class AutoLoop(
       throw IllegalStateException("未拿到学习页会话信息，请在「学习」页打开课程后再开始")
     }
     val inventory = Inventory.load(driver, course, ssoId)
+    courseVersion = inventory.courseVersion
     var tasks = inventory.tasks.toMutableList()
     onTasks(tasks)
     var pending = inventory.tasks.filter { !it.complete }
@@ -182,9 +184,19 @@ class AutoLoop(
         solveQuiz(task)
       }
       "vocab-practice" -> {
-        openTask(task)
-        traverseVocabulary(expectedPath = task.path)
-        true
+        // 词汇学练没有 PC 页面（播放器会提示“请用手机 APP”），直接走移动端接口完成
+        val course = tutorial ?: error("course missing")
+        publish { it.copy(phase = "reading", detail = "词汇学练") }
+        log("vocabPracticeStarted", mapOf("name" to task.name))
+        val passed = VocabPractice.complete(driver, course, ssoId, token, task, courseVersion) { stopped }
+        if (stopped) throw CancellationException("已停止")
+        if (passed) {
+          log("vocabPracticeDone", mapOf("name" to task.name))
+          true
+        } else {
+          log("vocabPracticeFailed", mapOf("name" to task.name), "warn")
+          false
+        }
       }
       else -> {
         if (task.likelyManual) {

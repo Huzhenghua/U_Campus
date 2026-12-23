@@ -1,0 +1,296 @@
+package com.ucampus.companion.automation
+
+import com.ucampus.companion.core.CourseItem
+import com.ucampus.companion.core.HoursState
+import com.ucampus.companion.core.TaskItem
+import com.ucampus.companion.driver.AutomationDriver
+import com.ucampus.companion.driver.PageLib
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.random.Random
+
+/**
+ * 刷课时循环，移植自 Windows 端 service.mjs runHoursLoop + player.mjs hoursActivityPulse：
+ * 随机挑一个必修任务页驻留，定时做拟人活动（滑动/滚动/关闭提示弹窗/恢复暂停媒体）避免触发挂机检测；
+ * 页面被平台重定向时自动重新打开；支持手动停止与定时结束。
+ */
+class HoursLoop(
+  private val driver: AutomationDriver,
+  private val logSink: (code: String, params: Map<String, String>, tone: String) -> Unit,
+  private val onState: (HoursState) -> Unit,
+) {
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private var job: Job? = null
+  @Volatile private var stopped = false
+  private var finished = true
+  private var state = HoursState()
+
+  val running: Boolean get() = job?.isActive == true
+
+  private fun log(code: String, params: Map<String, String> = emptyMap(), tone: String = "info") {
+    logSink(code, params, tone)
+  }
+
+  private fun publish(block: (HoursState) -> HoursState) {
+    state = block(state)
+    onState(state)
+  }
+
+  /** 启动刷课时；没有可用任务时返回 false。 */
+  fun start(course: CourseItem, tasks: List<TaskItem>, minutes: Int?): Boolean {
+    if (running) return false
+    val task = pickRandomHoursTask(tasks) ?: return false
+    val now = System.currentTimeMillis()
+    val durationMinutes = minutes?.takeIf { it > 0 }?.coerceIn(1, 1440)
+    stopped = false
+    finished = false
+    state = HoursState(
+      running = true,
+      phase = "starting",
+      taskId = task.id,
+      taskName = task.name,
+      unitLabel = task.unitLabel,
+      startedAt = now,
+      endsAt = if (durationMinutes != null) now + durationMinutes * 60_000L else 0L,
+    )
+    onState(state)
+    log(
+      "hoursStarted",
+      mapOf("name" to task.name, "unit" to task.unitLabel, "minutes" to (durationMinutes?.toString() ?: "")),
+    )
+    job = scope.launch {
+      try {
+        loop(course, task)
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (error: Exception) {
+        log("hoursTaskError", mapOf("name" to task.name, "detail" to (error.message ?: "").take(160)), "error")
+        finish("failed", error.message ?: "")
+      }
+    }
+    return true
+  }
+
+  fun stop() {
+    if (finished) return
+    stopped = true
+    log("hoursStopping")
+    publish { it.copy(phase = "stopping") }
+    job?.cancel()
+    job = null
+    finish("stopped", "")
+  }
+
+  private fun finish(reason: String, error: String) {
+    if (finished) return
+    finished = true
+    stopped = true
+    val now = System.currentTimeMillis()
+    val elapsed = if (state.startedAt > 0L) {
+      ((now - state.startedAt) / 1000L).toInt().coerceAtLeast(0)
+    } else state.elapsedSeconds
+    val phase = when (reason) {
+      "finished" -> "finished"
+      "failed" -> "failed"
+      else -> "stopped"
+    }
+    publish {
+      it.copy(
+        running = false,
+        phase = phase,
+        elapsedSeconds = elapsed,
+        error = error.ifBlank { it.error },
+      )
+    }
+    when (reason) {
+      "finished" -> log("hoursTimerFinished", mapOf("elapsed" to formatSpan(elapsed)))
+      "failed" -> {}
+      else -> log("hoursStopped", mapOf("elapsed" to formatSpan(elapsed)))
+    }
+  }
+
+  private suspend fun loop(course: CourseItem, task: TaskItem) {
+    val url = Inventory.playerUrl(course, task.path)
+    driver.open(url)
+    delay(1500)
+    if (currentLeafPath() != task.path) {
+      driver.open(url)
+      delay(1200)
+    }
+    delay(2500)
+    PageLib.inject(driver)
+    publish { it.copy(phase = "running", detail = "驻留中") }
+
+    var nextPulseAt = System.currentTimeMillis() + activityDelay()
+    var lastCheckAt = System.currentTimeMillis()
+    var lastTickAt = System.currentTimeMillis()
+    while (!stopped) {
+      val now = System.currentTimeMillis()
+      if (state.endsAt > 0L && now >= state.endsAt) {
+        finish("finished", "")
+        return
+      }
+      if (now - lastTickAt >= 1000L) {
+        lastTickAt = now
+        val elapsed = ((now - state.startedAt) / 1000L).toInt().coerceAtLeast(0)
+        publish { it.copy(elapsedSeconds = elapsed) }
+      }
+      if (now >= nextPulseAt) {
+        try {
+          val pulse = pulse(task)
+          if (pulse.idleDismissed) {
+            publish { it.copy(idleDismissed = it.idleDismissed + 1) }
+            log("hoursIdleDismissed", mapOf("name" to task.name))
+          }
+          if (pulse.mediaResumed) {
+            publish { it.copy(mediaResumed = it.mediaResumed + 1) }
+            log("hoursMediaResumed", mapOf("name" to task.name))
+          }
+          publish { it.copy(activityCount = it.activityCount + 1, detail = "活动保持中") }
+        } catch (cancel: CancellationException) {
+          throw cancel
+        } catch (error: Exception) {
+          publish { it.copy(detail = "活动失败：${(error.message ?: "").take(60)}") }
+        }
+        nextPulseAt = System.currentTimeMillis() + activityDelay()
+      }
+      if (now - lastCheckAt >= 5000L) {
+        lastCheckAt = now
+        if (currentLeafPath() != task.path) {
+          publish { it.copy(redirectCount = it.redirectCount + 1) }
+          log("hoursPageRestored", mapOf("name" to task.name))
+          driver.open(url)
+          delay(1200)
+          if (currentLeafPath() != task.path) {
+            driver.open(url)
+            delay(1200)
+          }
+          delay(2500)
+          PageLib.inject(driver)
+        }
+      }
+      delay(500)
+    }
+  }
+
+  private fun activityDelay(): Long = 20_000L + Random.nextLong(0L, 20_000L)
+
+  private data class PulseResult(val idleDismissed: Boolean = false, val mediaResumed: Boolean = false)
+
+  /** 一次拟人活动脉冲：关闭提示弹窗/挂机提示、真实触摸滑动、页面滚动、恢复暂停媒体。 */
+  private suspend fun pulse(task: TaskItem): PulseResult {
+    var idleDismissed = false
+    var mediaResumed = false
+
+    // 关闭“我知道了”等提示弹窗
+    val notice = runCatching {
+      PageLib.call(driver, "noticeTarget")?.let { JSONObject(it) }
+    }.getOrNull()
+    if (notice != null && !notice.isNull("x")) {
+      tapPoint(notice.optDouble("x"), notice.optDouble("y"))
+      delay(400L + HumanPacing.rand(0, 400))
+    }
+
+    // 处理“长时间未操作/是否继续学习”等挂机提示
+    val idle = runCatching {
+      PageLib.call(driver, "idlePrompt")?.let { JSONObject(it) }
+    }.getOrNull()
+    if (idle != null && idle.optBoolean("found")) {
+      val target = idle.optJSONObject("target")
+      if (target != null && !target.isNull("x")) {
+        tapPoint(target.optDouble("x"), target.optDouble("y"))
+        delay(600L + HumanPacing.rand(0, 400))
+        idleDismissed = true
+      }
+    }
+
+    // 真实触摸滑动 + 页面滚动，重置页面活动计时
+    val viewport = runCatching { driver.evaluate("[window.innerWidth, window.innerHeight]") }.getOrNull()
+      ?.let { runCatching { JSONArray(it) }.getOrNull() }
+    if (viewport != null && viewport.length() == 2) {
+      val w = viewport.optDouble(0).coerceAtLeast(320.0)
+      val h = viewport.optDouble(1).coerceAtLeast(240.0)
+      val cx = w * (0.35 + Random.nextDouble() * 0.3)
+      val startY = h * (0.65 + Random.nextDouble() * 0.08)
+      val endY = startY - (140 + Random.nextDouble() * 120)
+      driver.swipe(cx, startY, cx, endY) { stopped }
+    }
+    runCatching {
+      PageLib.run(driver, "window.scrollBy(0, ${if (Random.nextBoolean()) 60 else -60});")
+    }
+    // 补充页面事件（部分挂机检测只监听 mousemove / keydown / wheel）
+    runCatching {
+      PageLib.run(
+        driver,
+        "(function(){try{" +
+          "window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:Math.random()*innerWidth,clientY:Math.random()*innerHeight}));" +
+          "window.dispatchEvent(new MouseEvent('wheel',{bubbles:true,deltaY:36}));" +
+          "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift',code:'ShiftLeft',keyCode:16,bubbles:true}));" +
+          "document.dispatchEvent(new KeyboardEvent('keyup',{key:'Shift',code:'ShiftLeft',keyCode:16,bubbles:true}));" +
+          "window.dispatchEvent(new Event('focus'));" +
+          "}catch(e){}})()",
+      )
+    }
+
+    // 媒体被暂停则恢复（正常 1.0 倍速，刷课时不加速）
+    val mediaList = runCatching { PageLib.call(driver, "mediaList") }.getOrNull()
+      ?.let { runCatching { JSONArray(it) }.getOrNull() }
+    val primaryIndex = runCatching { PageLib.call(driver, "primaryMediaIndex")?.toIntOrNull() }.getOrNull() ?: -1
+    if (mediaList != null && primaryIndex in 0 until mediaList.length()) {
+      val media = mediaList.optJSONObject(primaryIndex)
+      if (media != null && media.optBoolean("paused") && !media.optBoolean("ended")) {
+        val played = runCatching { PageLib.call(driver, "mediaCmd", "[\"play\", 1, $primaryIndex]") }.getOrNull()
+        if (played != null && played.contains("\"ok\":true")) mediaResumed = true
+      }
+    }
+    return PulseResult(idleDismissed, mediaResumed)
+  }
+
+  private suspend fun tapPoint(x: Double, y: Double) {
+    if (driver.tap(x, y) { stopped }) return
+    runCatching { PageLib.run(driver, "__UC__.clickPoint($x, $y)") }
+  }
+
+  /** 当前 hash 里 /courseware/ 之后的叶子路径（与 AutoLoop.currentLeafPath 一致）。 */
+  private suspend fun currentLeafPath(): String {
+    val hash = runCatching { driver.evaluate("location.hash || ''") }.getOrNull().orEmpty()
+    if (!hash.contains("/courseware/")) return ""
+    val raw = hash.substringAfterLast("/courseware/").substringBefore('?').substringBefore('#')
+    return runCatching { android.net.Uri.decode(raw) }.getOrDefault(raw)
+  }
+
+  private fun formatSpan(seconds: Int): String {
+    val total = seconds.coerceAtLeast(0)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return when {
+      h > 0 -> "${h}小时${m}分${s}秒"
+      m > 0 -> "${m}分${s}秒"
+      else -> "${s}秒"
+    }
+  }
+
+  companion object {
+    /** 随机挑一个必修任务用于刷课时：优先阅读/视频/词汇页，跳过词汇学练。 */
+    fun pickRandomHoursTask(tasks: List<TaskItem>, random: () -> Double = { Random.nextDouble() }): TaskItem? {
+      val candidates = tasks.filter { it.kind != "vocab-practice" }
+      if (candidates.isEmpty()) return null
+      val preferred = candidates.filter {
+        it.kind == "reading" || it.kind == "media" || it.kind == "vocabulary" ||
+          it.tab == "text" || it.tab == "video"
+      }
+      val pool = if (preferred.isNotEmpty()) preferred else candidates
+      val value = random().let { if (it.isFinite()) it else 0.0 }
+      val index = minOf(pool.size - 1, maxOf(0, (value * pool.size).toInt()))
+      return pool[index]
+    }
+  }
+}

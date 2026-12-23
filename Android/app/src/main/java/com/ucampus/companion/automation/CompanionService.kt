@@ -58,6 +58,12 @@ class CompanionService(
     onTasks = { tasks -> _state.update { it.copy(tasks = tasks) } },
   )
 
+  private val hoursLoop = HoursLoop(
+    driver = driver,
+    logSink = { code, params, tone -> log(code, params, tone) },
+    onState = { hours -> _state.update { it.copy(hours = hours) } },
+  )
+
   private fun log(code: String, params: Map<String, String> = emptyMap(), tone: String = "info") {
     logBus.add(code, params, tone)
   }
@@ -100,6 +106,7 @@ class CompanionService(
       val newSsoId = info.optString("ssoId", "")
       // 检测账号是否切换：清空旧账号的进度数据，防止显示他人进度
       if (userSsoId.isNotBlank() && newSsoId != userSsoId) {
+        hoursLoop.stop()
         _state.update {
           it.copy(tasks = emptyList(), pendingQuiz = null, selectedCourseId = "", courses = emptyList())
         }
@@ -153,6 +160,7 @@ class CompanionService(
   }
 
   fun selectCourse(courseId: String) {
+    if (courseId != _state.value.selectedCourseId) hoursLoop.stop()
     _state.update { it.copy(selectedCourseId = courseId, tasks = emptyList(), pendingQuiz = null) }
     // 选课后自动刷新任务目录，确保进度与账号状态同步
     if (_state.value.loggedIn && userSsoId.isNotBlank()) {
@@ -183,11 +191,44 @@ class CompanionService(
       return
     }
     if (autoLoop.running) return
+    if (hoursLoop.running) {
+      log("autoHoursBusy", tone = "warn")
+      return
+    }
     log("autoStarted", mapOf("name" to course.name))
     autoLoop.start(course, userSsoId, rate ?: 2.0, maxMinutes ?: 240)
   }
 
   fun stopAuto() = autoLoop.stop()
+
+  // ---- 刷课时 ----
+
+  /** 开始刷课时：随机挑一个必修任务页驻留，minutes 为定时分钟数（null 表示不限时）。 */
+  fun startHours(minutes: Int? = null) {
+    val course = _state.value.courses.firstOrNull { it.id == _state.value.selectedCourseId }
+    if (course == null) {
+      log("autoNeedCourse", tone = "warn")
+      return
+    }
+    if (userSsoId.isBlank()) {
+      log("autoNeedLogin", tone = "warn")
+      return
+    }
+    if (autoLoop.running) {
+      log("hoursAutoBusy", tone = "warn")
+      return
+    }
+    if (hoursLoop.running) return
+    if (_state.value.tasks.isEmpty()) {
+      log("hoursNoTask", tone = "warn")
+      return
+    }
+    if (!hoursLoop.start(course, _state.value.tasks, minutes)) {
+      log("hoursNoTask", tone = "warn")
+    }
+  }
+
+  fun stopHours() = hoursLoop.stop()
 
   /** 手动接管：提交答案 JSON（文本可直接是 {"answers":{...}}）。 */
   fun submitManualAnswer(text: String) {
@@ -208,6 +249,10 @@ class CompanionService(
     if (autoLoop.running) {
       // 自动学习期间播放器正在切换任务页，此时刷新会打开/打断当前页面导致 fetch 失败
       log("refreshBusy", mapOf("detail" to "自动学习进行中"), "warn")
+      return
+    }
+    if (hoursLoop.running) {
+      log("refreshBusy", mapOf("detail" to "刷课时进行中"), "warn")
       return
     }
     if (!refreshMutex.tryLock()) {

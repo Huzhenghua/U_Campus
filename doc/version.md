@@ -1,5 +1,45 @@
 ﻿# 版本迭代记录
 
+## Android 1.4.0 — 2026-12-24
+
+**主题**：安卓端实现「词汇学练」与「刷课时」。
+
+### 与 1.3.1 的对照
+
+| 项目 | 1.3.1 | 1.4.0 |
+|---|---|---|
+| 词汇学练（vocab-practice） | 打开 PC 页面只点「下一个」翻页，无法完成 | 新增 `VocabPractice.kt`：移植 Windows 端 `completeVocabPractice`，走移动端接口（content → AES 解密 → 拟人等待 → answer → `newExploration/submit` → `progress/v2` 校验），不再打开 PC 页面 |
+| 刷课时 | 无（UI 标注未实现） | 新增 `HoursLoop.kt` 与总览页「刷课时」卡片：随机选必修任务页驻留，每 20~40 秒拟人活动（滑动/滚动/关提示弹窗/关挂机提示/恢复暂停媒体），页面被重定向自动重开；支持不限时/30 分钟定时/手动停止 |
+| 互斥保护 | — | 自动学习与刷课时共用学习页不能同时运行；运行中互相拒绝并记日志；刷新任务跳过；切换课程/账号切换时自动停止刷课时 |
+| 状态显示 | — | `HoursState`：阶段、驻留任务、已挂时长、剩余/不限时、活动次数、关挂机提示/恢复媒体/重开页面次数；任务队列高亮当前刷课时任务 |
+| 新增日志 | — | `vocabPracticeStarted/Done/Failed`、`hoursStarted/Stopping/Stopped/TimerFinished/TaskError/IdleDismissed/MediaResumed/PageRestored/NoTask/AutoBusy`、`autoHoursBusy` |
+| 版本号 | versionCode 13 / 1.3.1 | versionCode 14 / 1.4.0 |
+
+### 变更文件
+
+- `automation/VocabPractice.kt`（新增）：`decryptPayload`（AES-128-ECB，key=`1a2b3c4d`+k）、`parseUnipusJson`（保护 16 位以上 id 精度）、`buildPayload`（vocabulary/word-dictation/普通题答案与 thirdPartyJudges）、`complete`。
+- `automation/HoursLoop.kt`（新增）：驻留循环、活动脉冲、重定向恢复、定时结束、`pickRandomHoursTask`。
+- `automation/AutoLoop.kt`：保存 `courseVersion`；`vocab-practice` 分支改调 `VocabPractice.complete`。
+- `automation/CompanionService.kt`：挂载 `HoursLoop`，新增 `startHours/stopHours`；与自动学习、刷新、课程/账号切换互斥处理。
+- `core/Models.kt`：新增 `HoursState`，`CompanionState` 增加 `hours`。
+- `ui/CompanionViewModel.kt`：新增 `startHours/stopHours`。
+- `ui/OverviewScreen.kt`:新增「刷课时」卡片、状态与计时展示；任务队列高亮刷课时任务；更新「本版范围」说明。
+- `ui/LogText.kt`：新增词汇学练与刷课时日志文案。
+- `app/src/test/.../VocabPracticeTest.kt`（新增）：长 id 解析、payload 构造、听写 records、刷课时任务挑选单测。
+- `app/build.gradle.kts`：versionCode 14 / versionName 1.4.0。
+
+### 验证
+
+- `assembleDebug` + `testDebugUnitTest` 通过（含新增 4 个单测）；已安装到手机（`versionName=1.4.0`）。
+- 待真机解锁后实测：词汇学练接口提交成功回写进度、刷课时驻留与活动日志。
+
+## Android 1.3.1 — 2026-12-23
+
+**主题**：设置页「文档」卡片底部新增「觉得好用？给个 Star ⭐」入口（点击打开 GitHub 仓库）。
+
+- 变更文件：`ui/SettingsScreen.kt`；`app/build.gradle.kts`（versionCode 13 / 1.3.1）。
+- 已发布：tag `android-v1.3.1`，附件 `UcampusCompanion-1.3.1.apk`。
+
 ## Android 1.3.0 — 2026-12-23
 
 **主题**：设置页新增「应用更新」检查（启动自动检查）与「文档」入口，帮助文档移入设置，并与 DSH 插件更新通道分离。

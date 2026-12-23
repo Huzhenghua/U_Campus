@@ -36,6 +36,17 @@
 | 28 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | `FlowRow` 报实验性 API 编译错误（`@OptIn` 未覆盖到使用它的 Composable） | 已解决 |
 | 29 | 2026-12-23 | `Android/.../ui/OverviewScreen.kt` | 品牌概览卡片与「账号与配置」卡片重叠（同一 `LazyColumn item` 内并列两张 Card 缺少纵向容器） | 已解决 |
 | 30 | 2026-12-23 | `Android` 构建 | `AAPT2 ... Daemon startup failed`（`processDebugResources` 失败） | 已解决 |
+| 31 | 2026-12-24 | `Android/.../VocabPracticeTest.kt` | 新增单测两处断言错误：`getString("value")` 取到 JSONArray；测试任务 `tab` 默认值让 quiz 进入优选池 | 已解决 |
+
+## #31 VocabPracticeTest 单测断言错误
+
+**现象**：`buildsDictationRecordsWithRepeatedChars` 抛 `JSONObject["value"] is not a string (JSONArray)`；`pickRandomHoursTaskSkipsVocabPracticeAndPrefersReading` 第二个断言失败。
+
+**原因**：1）听写题 `child.value` 是数组，测试误用 `getString`；2）`HoursLoop.pickRandomHoursTask` 按 Windows 端逻辑会把 `tab=text/video` 的任务也放入优选池，测试里 `quiz` 任务默认 `tab="text"` 导致 0.0 抽到 quiz。
+
+**修复**：测试改用 `child.getJSONArray("value")`；测试工厂函数默认 `tab="quiz"`（真实 quiz 任务的 tab 也不是 text）。重跑全部单测通过。
+
+**状态**：已解决
 
 ## #30 AAPT2 Daemon startup failed
 

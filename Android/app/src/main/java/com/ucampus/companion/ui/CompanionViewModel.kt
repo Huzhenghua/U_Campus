@@ -41,6 +41,8 @@ class CompanionViewModel : ViewModel() {
 
   fun startAuto(rate: Double? = null, maxMinutes: Int? = null) = Container.service.startAuto(rate, maxMinutes)
   fun stopAuto() = Container.service.stopAuto()
+  fun startHours(minutes: Int? = null) = Container.service.startHours(minutes)
+  fun stopHours() = Container.service.stopHours()
   fun submitManualAnswer(text: String) = Container.service.submitManualAnswer(text)
   fun skipPendingQuiz() = Container.service.skipPendingQuiz()
 

@@ -60,6 +60,30 @@ data class AutoState(
   val answeredCount: Int = 0,
 )
 
+/** 刷课时运行态：在一个必修任务页驻留，定时模拟活动保持在线时长。 */
+data class HoursState(
+  val running: Boolean = false,
+  /** idle / starting / running / stopping / stopped / finished / failed */
+  val phase: String = "idle",
+  val taskId: String = "",
+  val taskName: String = "",
+  val unitLabel: String = "",
+  val startedAt: Long = 0L,
+  /** 定时结束时间戳（0 表示不限时） */
+  val endsAt: Long = 0L,
+  val elapsedSeconds: Int = 0,
+  val activityCount: Int = 0,
+  val idleDismissed: Int = 0,
+  val mediaResumed: Int = 0,
+  val redirectCount: Int = 0,
+  val detail: String = "",
+  val error: String = "",
+) {
+  val timed: Boolean get() = endsAt > 0L
+  val remainingSeconds: Int
+    get() = if (endsAt <= 0L) 0 else ((endsAt - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+}
+
 /** 需要人工/AI 接管的题目。 */
 data class PendingQuiz(
   val taskId: String,
@@ -122,6 +146,7 @@ data class CompanionState(
   val selectedCourseId: String = "",
   val tasks: List<TaskItem> = emptyList(),
   val auto: AutoState = AutoState(),
+  val hours: HoursState = HoursState(),
   val pendingQuiz: PendingQuiz? = null,
   val logs: List<LogEntry> = emptyList(),
   val aiConfig: AiConfig = AiConfig(),

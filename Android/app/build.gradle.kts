@@ -14,8 +14,8 @@ android {
     applicationId = "com.ucampus.companion"
     minSdk = 26
     targetSdk = 34
-    versionCode = 13
-    versionName = "1.3.1"
+    versionCode = 14
+    versionName = "1.4.0"
     vectorDrawables { useSupportLibrary = true }
   }
 
