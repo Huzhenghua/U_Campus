@@ -58,6 +58,7 @@ object Container {
       logBus = logBus,
       cookieHeader = { CookieManager.getInstance().getCookie(COOKIE_HOST).orEmpty() },
       appVersion = versionName,
+      appContext = app,
     )
     uiState = combine(service.state, logBus.logs, driver.url) { state, logs, url ->
       state.copy(logs = logs, webUrl = url)

@@ -1,5 +1,8 @@
 package com.ucampus.companion.automation
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.PowerManager
 import com.ucampus.companion.core.CourseItem
 import com.ucampus.companion.core.HoursState
 import com.ucampus.companion.core.TaskItem
@@ -25,12 +28,14 @@ class HoursLoop(
   private val driver: AutomationDriver,
   private val logSink: (code: String, params: Map<String, String>, tone: String) -> Unit,
   private val onState: (HoursState) -> Unit,
+  private val appContext: Context? = null,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private var job: Job? = null
   @Volatile private var stopped = false
   private var finished = true
   private var state = HoursState()
+  private var wakeLock: PowerManager.WakeLock? = null
 
   val running: Boolean get() = job?.isActive == true
 
@@ -51,6 +56,7 @@ class HoursLoop(
     val durationMinutes = minutes?.takeIf { it > 0 }?.coerceIn(1, 1440)
     stopped = false
     finished = false
+    acquireWakeLock()
     state = HoursState(
       running = true,
       phase = "starting",
@@ -92,6 +98,7 @@ class HoursLoop(
     if (finished) return
     finished = true
     stopped = true
+    releaseWakeLock()
     val now = System.currentTimeMillis()
     val elapsed = if (state.startedAt > 0L) {
       ((now - state.startedAt) / 1000L).toInt().coerceAtLeast(0)
@@ -153,7 +160,12 @@ class HoursLoop(
             publish { it.copy(mediaResumed = it.mediaResumed + 1) }
             log("hoursMediaResumed", mapOf("name" to task.name))
           }
-          publish { it.copy(activityCount = it.activityCount + 1, detail = "活动保持中") }
+          publish {
+            it.copy(
+              activityCount = it.activityCount + 1,
+              detail = if (pulse.locked) "锁屏活动保持中" else "活动保持中",
+            )
+          }
         } catch (cancel: CancellationException) {
           throw cancel
         } catch (error: Exception) {
@@ -182,20 +194,58 @@ class HoursLoop(
 
   private fun activityDelay(): Long = 20_000L + Random.nextLong(0L, 20_000L)
 
-  private data class PulseResult(val idleDismissed: Boolean = false, val mediaResumed: Boolean = false)
+  /** 持有 PARTIAL_WAKE_LOCK，使锁屏/息屏后 CPU 不休眠，WebView 计时器与网络请求继续执行。 */
+  private fun acquireWakeLock() {
+    val context = appContext?.applicationContext ?: return
+    runCatching {
+      if (wakeLock?.isHeld == true) return
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ucampus:Hours").apply {
+        setReferenceCounted(false)
+        acquire(12 * 60 * 60 * 1000L)
+      }
+    }
+  }
+
+  private fun releaseWakeLock() {
+    runCatching {
+      if (wakeLock?.isHeld == true) wakeLock?.release()
+    }
+    wakeLock = null
+  }
+
+  private fun isScreenLocked(): Boolean {
+    val context = appContext?.applicationContext ?: return false
+    val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    return km?.isKeyguardLocked == true
+  }
+
+  private data class PulseResult(
+    val idleDismissed: Boolean = false,
+    val mediaResumed: Boolean = false,
+    val locked: Boolean = false,
+  )
 
   /** 一次拟人活动脉冲：关闭提示弹窗/挂机提示、真实触摸滑动、页面滚动、恢复暂停媒体。 */
   private suspend fun pulse(task: TaskItem): PulseResult {
     var idleDismissed = false
     var mediaResumed = false
+    // 锁屏/息屏时系统级触摸可能落到锁屏界面，改用页面内 JS 点击与活动事件，避免误触解锁界面
+    val locked = isScreenLocked()
 
     // 关闭“我知道了”等提示弹窗
     val notice = runCatching {
       PageLib.call(driver, "noticeTarget")?.let { JSONObject(it) }
     }.getOrNull()
     if (notice != null && !notice.isNull("x")) {
-      tapPoint(notice.optDouble("x"), notice.optDouble("y"))
-      delay(400L + HumanPacing.rand(0, 400))
+      val x = notice.optDouble("x")
+      val y = notice.optDouble("y")
+      if (locked) {
+        runCatching { PageLib.run(driver, "__UC__.clickPoint($x, $y)") }
+      } else {
+        tapPoint(x, y)
+        delay(400L + HumanPacing.rand(0, 400))
+      }
     }
 
     // 处理“长时间未操作/是否继续学习”等挂机提示
@@ -205,22 +255,30 @@ class HoursLoop(
     if (idle != null && idle.optBoolean("found")) {
       val target = idle.optJSONObject("target")
       if (target != null && !target.isNull("x")) {
-        tapPoint(target.optDouble("x"), target.optDouble("y"))
-        delay(600L + HumanPacing.rand(0, 400))
+        val x = target.optDouble("x")
+        val y = target.optDouble("y")
+        if (locked) {
+          runCatching { PageLib.run(driver, "__UC__.clickPoint($x, $y)") }
+        } else {
+          tapPoint(x, y)
+          delay(600L + HumanPacing.rand(0, 400))
+        }
         idleDismissed = true
       }
     }
 
-    // 真实触摸滑动 + 页面滚动，重置页面活动计时
-    val viewport = runCatching { driver.evaluate("[window.innerWidth, window.innerHeight]") }.getOrNull()
-      ?.let { runCatching { JSONArray(it) }.getOrNull() }
-    if (viewport != null && viewport.length() == 2) {
-      val w = viewport.optDouble(0).coerceAtLeast(320.0)
-      val h = viewport.optDouble(1).coerceAtLeast(240.0)
-      val cx = w * (0.35 + Random.nextDouble() * 0.3)
-      val startY = h * (0.65 + Random.nextDouble() * 0.08)
-      val endY = startY - (140 + Random.nextDouble() * 120)
-      driver.swipe(cx, startY, cx, endY) { stopped }
+    // 真实触摸滑动 + 页面滚动，重置页面活动计时（锁屏时跳过系统手势）
+    if (!locked) {
+      val viewport = runCatching { driver.evaluate("[window.innerWidth, window.innerHeight]") }.getOrNull()
+        ?.let { runCatching { JSONArray(it) }.getOrNull() }
+      if (viewport != null && viewport.length() == 2) {
+        val w = viewport.optDouble(0).coerceAtLeast(320.0)
+        val h = viewport.optDouble(1).coerceAtLeast(240.0)
+        val cx = w * (0.35 + Random.nextDouble() * 0.3)
+        val startY = h * (0.65 + Random.nextDouble() * 0.08)
+        val endY = startY - (140 + Random.nextDouble() * 120)
+        driver.swipe(cx, startY, cx, endY) { stopped }
+      }
     }
     runCatching {
       PageLib.run(driver, "window.scrollBy(0, ${if (Random.nextBoolean()) 60 else -60});")
@@ -250,7 +308,7 @@ class HoursLoop(
         if (played != null && played.contains("\"ok\":true")) mediaResumed = true
       }
     }
-    return PulseResult(idleDismissed, mediaResumed)
+    return PulseResult(idleDismissed, mediaResumed, locked)
   }
 
   private suspend fun tapPoint(x: Double, y: Double) {

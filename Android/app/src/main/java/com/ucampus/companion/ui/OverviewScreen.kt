@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,6 +40,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ucampus.companion.core.CompanionState
 import com.ucampus.companion.core.CourseItem
@@ -268,12 +271,35 @@ private fun AutoCard(state: CompanionState, vm: CompanionViewModel) {
 @Composable
 private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
   val hours = state.hours
+  var customMinutes by remember { mutableStateOf("") }
+  val minutesValue = customMinutes.trim().toIntOrNull()
+  val validMinutes = minutesValue != null && minutesValue in 1..1440
   SectionCard("刷课时") {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = { vm.startHours() }, enabled = !hours.running && !state.auto.running) { Text("开始刷课时") }
-      OutlinedButton(onClick = { vm.startHours(30) }, enabled = !hours.running && !state.auto.running) { Text("刷 30 分钟") }
       OutlinedButton(onClick = vm::stopHours, enabled = hours.running) { Text("停止") }
     }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedTextField(
+        value = customMinutes,
+        onValueChange = { input -> customMinutes = input.filter { it.isDigit() }.take(4) },
+        modifier = Modifier.width(112.dp),
+        singleLine = true,
+        enabled = !hours.running && !state.auto.running,
+        label = { Text("分钟") },
+        placeholder = { Text("如 45") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+      )
+      OutlinedButton(
+        onClick = { minutesValue?.let { vm.startHours(it) } },
+        enabled = !hours.running && !state.auto.running && validMinutes,
+      ) { Text("定时开始") }
+    }
+    Text(
+      "自定义定时：输入 1~1440 分钟后点「定时开始」；不填直接点「开始刷课时」为不限时。",
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     if (hours.running || hours.phase != "idle") {
       val label = HOURS_PHASE_LABEL[hours.phase] ?: hours.phase
       Text(
@@ -305,13 +331,14 @@ private fun HoursCard(state: CompanionState, vm: CompanionViewModel) {
       if (hours.running) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-          Text("刷课时运行中（建议保持屏幕常亮）", style = MaterialTheme.typography.labelSmall)
+          Text("刷课时运行中（锁屏/息屏也可继续计时）", style = MaterialTheme.typography.labelSmall)
         }
       }
     } else {
       Text(
         "随机选择一个必修任务页驻留计时，每 20~40 秒自动做拟人活动（滑动/滚动/关提示/恢复媒体）防止挂机检测；" +
-          "页面被跳转时自动重新打开。与自动学习共用学习页，不能同时运行。",
+          "页面被跳转时自动重新打开。运行期间持有唤醒锁，锁屏/息屏后仍可继续计时（锁屏时改用页面内活动）。" +
+          "与自动学习共用学习页，不能同时运行。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

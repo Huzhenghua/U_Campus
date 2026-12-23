@@ -1,5 +1,32 @@
 ﻿# 版本迭代记录
 
+## Android 1.4.1 — 2026-12-24
+
+**主题**：刷课时支持锁屏/息屏继续运行；定时时长改为用户自定义。
+
+### 与 1.4.0 的对照
+
+| 项目 | 1.4.0 | 1.4.1 |
+|---|---|---|
+| 定时时长 | 固定按钮「刷 30 分钟」 | 自定义输入框（1~1440 分钟）+「定时开始」按钮；不填点「开始刷课时」仍为不限时 |
+| 锁屏运行 | 息屏后 CPU 休眠，计时/活动可能中断 | 刷课时启动时获取 `PARTIAL_WAKE_LOCK`（最长 12 小时兜底），停止/定时结束/出错时释放；锁屏后 WebView 计时与网络请求继续 |
+| 锁屏活动策略 | 统一真实触摸 + JS 事件 | `KeyguardManager.isKeyguardLocked` 为真时跳过系统手势（避免误触锁屏界面），改用页面内 `__UC__.clickPoint` + JS 活动事件 + 滚动 + 恢复媒体，并在状态显示「锁屏活动保持中」 |
+| 权限 | 无唤醒锁 | `AndroidManifest.xml` 新增 `WAKE_LOCK` |
+| 版本号 | versionCode 14 / 1.4.0 | versionCode 15 / 1.4.1 |
+
+### 变更文件
+
+- `Android/app/src/main/AndroidManifest.xml`：新增 `android.permission.WAKE_LOCK`。
+- `automation/HoursLoop.kt`：构造新增 `appContext`；`acquireWakeLock/releaseWakeLock`、`isScreenLocked`；`pulse()` 锁屏时跳过真实手势并返回 `locked` 标记；状态 detail 显示「锁屏活动保持中」。
+- `automation/CompanionService.kt` / `Container.kt`：传递 `appContext`。
+- `ui/OverviewScreen.kt`：HoursCard 将「刷 30 分钟」改为自定义分钟输入 +「定时开始」；文案标注锁屏可继续。
+- `app/build.gradle.kts`：versionCode 15 / versionName 1.4.1。
+
+### 验证
+
+- `assembleDebug` + `testDebugUnitTest` 通过；已安装 1.4.1，`dumpsys package` 确认 `WAKE_LOCK: granted=true`，启动日志 `appReady` → `updateLatest {version=1.4.1}`。
+- 锁屏实跑（启动刷课时后锁屏观察日志与唤醒锁）需解锁后点按验证。
+
 ## Android 1.4.0 — 2026-12-24
 
 **主题**：安卓端实现「词汇学练」与「刷课时」。

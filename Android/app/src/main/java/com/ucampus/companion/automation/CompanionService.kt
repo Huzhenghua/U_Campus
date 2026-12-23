@@ -12,6 +12,7 @@ import com.ucampus.companion.core.TaskItem
 import com.ucampus.companion.core.UpdateChecker
 import com.ucampus.companion.core.UpdateInfo
 import com.ucampus.companion.driver.AutomationDriver
+import android.content.Context
 import android.webkit.CookieManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ class CompanionService(
   private val logBus: LogBus,
   private val cookieHeader: () -> String,
   private val appVersion: String = "",
+  private val appContext: Context? = null,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val _state = MutableStateFlow(
@@ -62,6 +64,7 @@ class CompanionService(
     driver = driver,
     logSink = { code, params, tone -> log(code, params, tone) },
     onState = { hours -> _state.update { it.copy(hours = hours) } },
+    appContext = appContext,
   )
 
   private fun log(code: String, params: Map<String, String> = emptyMap(), tone: String = "info") {
