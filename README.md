@@ -6,7 +6,7 @@
 
 ## 下载与安装
 
-- **最新版本**：[v2.22.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.22.0/unipus-study-companion-2.22.0.zip)
+- **最新版本**：[v2.23.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.23.0/unipus-study-companion-2.23.0.zip)
 - **全部版本**：[Releases](https://github.com/Huzhenghua/U_Campus/releases)
 - 安装方式：下载对应的 `unipus-study-companion-<版本>.zip`，在 DSH 中安装/更新插件后**完整重启 DSH NEXT** 生效。
 
@@ -53,6 +53,7 @@ U_campus/
 
 | 版本 | 日期 | 发布说明 / 下载 |
 |---|---|---|
+| v2.23.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.23.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.23.0/unipus-study-companion-2.23.0.zip) |
 | v2.22.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.22.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.22.0/unipus-study-companion-2.22.0.zip) |
 | v2.21.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.21.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.21.0/unipus-study-companion-2.21.0.zip) |
 | v2.20.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.20.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.20.0/unipus-study-companion-2.20.0.zip) |
