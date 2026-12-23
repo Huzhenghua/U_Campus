@@ -132,19 +132,29 @@ window.__ModuleLoader__.load({
       'error.E_VOCAB_PRACTICE_VERIFY': '词汇学练提交后进度未更新。',
       'error.E_UPDATE_NONE': '当前已是最新版本。',
       'error.E_UPDATE_DOWNLOAD': '下载更新失败，请检查网络或手动打开 Release 页面。',
+      'error.E_UPDATE_BUSY': '已有更新正在进行，请稍候。',
+      'error.E_UPDATE_BAD_PACKAGE': '更新包不完整或版本不匹配，已中止更新。',
+      'error.E_UPDATE_INSTALL': '自动更新失败，请稍后重试或从 Release 页面手动下载。',
       'log.updateAvailable': '发现新版本 v{latest}（当前 v{current}），请点击更新。',
       'log.updateDownloaded': '已下载 v{version} 更新包：{path}。请在 DSH 插件页用该 zip 更新并完整重启 DSH NEXT。',
       'log.updateOpened': '已打开 v{version} 发布页，请下载后更新。',
+      'log.updateInstalled': '已自动更新到 v{version}（原 v{from}），正在重新加载插件…',
+      'log.updateRestartRequired': '已安装 v{version}；当前环境不支持热重载，请重启 DSH 使其生效。',
       updateAvailableTitle: '发现新版本 v{latest}',
-      updateAvailableBody: '当前版本 v{current}，点击更新下载最新安装包。',
+      updateAvailableBody: '当前版本 v{current}，点击更新将自动下载并安装新版本。',
       updateNow: '点击更新',
       updateDismiss: '忽略此版本',
       updateDownloading: '正在下载更新…',
+      updateInstalling: '正在下载并自动更新…',
       updateCheckNow: '检查更新',
       updateChecking: '正在检查更新…',
-      updateCheckFailed: '自动检查更新失败（{error}），可点击“检查更新”重试；不影响正常使用。',
+      updateCheckFailed: '自动检查更新失败（{error}），可点击“检查更新”重试；也可以直接对 AI 说“更新 U校园插件”自动下载并安装；不影响正常使用。',
       autoTitle: '自动完成必修',
       autoStart: '开始自动学习',
+      fullScoreRedo: '未满分重做',
+      fullScoreHint: '勾选后，「开始自动学习」会同时重做已通过但得分不足 100 的计分题（每题最多一次；未满分会自动跳过，不会死循环）。',
+      fullScoreOptionCount: '未满分 {count} 题',
+      'log.autoFullScoreMissed': '未满分重做未达成：{name} 得分 {score}，已跳过。',
       autoStop: '停止',
       autoStopping: '正在停止…',
       autoIdleHint: '只处理未完成的必修项：视频/音频 2x 播放并实时检测暂停、自动恢复继续播放；阅读停留；练习自动填入并提交；需手机端作答的题目自动跳过。',
@@ -408,19 +418,29 @@ window.__ModuleLoader__.load({
       'error.E_VOCAB_PRACTICE_VERIFY': 'Progress was not updated after submitting vocabulary practice.',
       'error.E_UPDATE_NONE': 'You are already on the latest version.',
       'error.E_UPDATE_DOWNLOAD': 'Could not download the update. Check your network or open the release page manually.',
+      'error.E_UPDATE_BUSY': 'An update is already in progress.',
+      'error.E_UPDATE_BAD_PACKAGE': 'The update package is incomplete or its version does not match.',
+      'error.E_UPDATE_INSTALL': 'Automatic update failed. Try again later or download the release manually.',
       'log.updateAvailable': 'New version v{latest} is available (current v{current}). Click update to download it.',
       'log.updateDownloaded': 'Downloaded v{version} update zip: {path}. Update the plugin with that zip in DSH and restart DSH NEXT.',
       'log.updateOpened': 'Opened the v{version} release page. Download it and update.',
+      'log.updateInstalled': 'Updated to v{version} (from v{from}). Reloading the plugin…',
+      'log.updateRestartRequired': 'Installed v{version}. This host cannot hot-reload; restart DSH to apply it.',
       updateAvailableTitle: 'New version v{latest} available',
-      updateAvailableBody: 'Current version v{current}. Click update to download the latest package.',
+      updateAvailableBody: 'Current version v{current}. Click update to download and install the new version automatically.',
       updateNow: 'Update now',
       updateDismiss: 'Skip this version',
       updateDownloading: 'Downloading update…',
+      updateInstalling: 'Downloading and installing…',
       updateCheckNow: 'Check for updates',
       updateChecking: 'Checking for updates…',
-      updateCheckFailed: 'Automatic update check failed ({error}). Click "Check for updates" to retry; this does not affect normal use.',
+      updateCheckFailed: 'Automatic update check failed ({error}). Click "Check for updates" to retry, or ask the AI to "update the U Campus plugin" to download and install it automatically; this does not affect normal use.',
       autoTitle: 'Auto-complete required items',
       autoStart: 'Start auto study',
+      fullScoreRedo: 'Redo for full score',
+      fullScoreHint: 'When checked, Start auto study also re-answers required graded exercises already passed with a score below 100 (one retry each; missed ones are skipped).',
+      fullScoreOptionCount: '{count} below 100',
+      'log.autoFullScoreMissed': 'Full-score retry did not reach 100: {name} scored {score}; skipped.',
       autoStop: 'Stop',
       autoStopping: 'Stopping…',
       autoIdleHint: 'Handles incomplete required items only: 2x video/audio playback with real-time pause detection and auto-resume, reading dwell, exercise fill/submit, and mobile-only exercises are skipped automatically.',
@@ -839,6 +859,7 @@ window.__ModuleLoader__.load({
       const [quizError, setQuizError] = useState(null);
       const [hoursMinutes, setHoursMinutes] = useState('');
       const [shutdownAfterClose, setShutdownAfterClose] = useState(false);
+      const [fullScoreOpt, setFullScoreOpt] = useState(false);
       const manualRef = useRef(false);
       const pollRef = useRef(false);
       const handledEnded = useRef(new Set());
@@ -1076,7 +1097,7 @@ window.__ModuleLoader__.load({
 
       function handleAutoStart() {
         setQuizError(null);
-        request('auto/start', { rate: 2 });
+        request('auto/start', { rate: 2, fullScore: fullScoreOpt });
       }
 
       function handleAutoStop() {
@@ -1120,6 +1141,7 @@ window.__ModuleLoader__.load({
       // 已通过（pass/pass2=1）的任务不再进入待完成列表：平台对重复提交会计 0 分，
       // 低分仅作提示，不作为重新作答的依据。
       const pending = state && Array.isArray(state.tasks) ? state.tasks.filter((task) => task.required && !isTaskComplete(task)) : [];
+const fullScoreCandidates = state && Array.isArray(state.tasks) ? state.tasks.filter((task) => task.required && task.kind === 'quiz' && isTaskComplete(task) && task.score !== null && task.score !== undefined && Number(task.score) < 100) : [];
       const totalRequired = state?.requiredTotal || 0;
       const doneRequired = state?.requiredDone || 0;
       const progressPct = totalRequired > 0 ? Math.round((doneRequired / totalRequired) * 100) : 0;
@@ -1166,8 +1188,8 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { className: 'ucp-actions' },
-            h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: () => request('update/open'), disabled: Boolean(busy) },
-              busy === 'update/open' ? h(Fragment, null, h(Spinner), T('updateDownloading')) : T('updateNow'),
+            h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: () => request('update/install'), disabled: Boolean(busy) },
+              busy === 'update/install' ? h(Fragment, null, h(Spinner), T('updateInstalling')) : T('updateNow'),
             ),
             h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnLink', onClick: () => request('update/dismiss'), disabled: Boolean(busy) }, T('updateDismiss')),
           ),
@@ -1303,8 +1325,12 @@ window.__ModuleLoader__.load({
               autoStoppable
                 ? h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall', onClick: handleAutoStop, disabled: Boolean(busy) && busy !== 'auto/stop' },
                   busy === 'auto/stop' ? T('autoStopping') : T('autoStop'))
-                : h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: handleAutoStart, disabled: Boolean(busy) || pending.length === 0 || Boolean(quiz) },
+                : h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: handleAutoStart, disabled: Boolean(busy) || Boolean(quiz) || (pending.length === 0 && !(fullScoreOpt && fullScoreCandidates.length > 0)) },
                   T('autoStart')),
+            ),
+            h('label', { className: 'ucp-muted ucp-small ucp-fullScoreOption', title: T('fullScoreHint'), style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+              h('input', { type: 'checkbox', checked: fullScoreOpt, disabled: Boolean(busy) || autoStoppable, onChange: (ev) => setFullScoreOpt(Boolean(ev.target.checked)) }),
+              T('fullScoreRedo') + ' · ' + T('fullScoreOptionCount', { count: fullScoreCandidates.length }),
             ),
             h('div', { className: 'ucp-autoStatus' + (auto.running ? ' ucp-autoStatusRunning' : ''), role: 'status' },
               h('span', { className: 'ucp-statusDot', 'aria-hidden': true }),

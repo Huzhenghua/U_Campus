@@ -1,4 +1,151 @@
-# 版本迭代记录
+﻿# 版本迭代记录
+
+## 2.30.0 — 2026-12-23
+
+**主题**：修复“检查更新失败”，并新增 AI 对话更新——`unipus_update_plugin` 工具可下载安装最新 Release（或安装本地已下载的 zip）。
+
+### 问题
+
+- **检查更新失败**：在系统代理 / 加速器使用自签证书的环境（例如 Steam++ hosts 加速）下，DSH 的 Node `fetch` 访问 `api.github.com` 报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`（`fetch failed`）→ 面板一直显示“自动检查更新失败”，没有更新入口，用户只能手动去 GitHub 下载 zip。
+- **下载了却没装进 harness**：手动从仓库 Release 下载的 `unipus-study-companion-<版本>.zip` 只落在电脑上；README 只写“在 DSH 中安装/更新插件后重启”，实际没有可用的安装入口（插件不在 npm，`plugin_manager` 无法直接装）。
+
+### 修复
+
+- `lib/update.mjs` 新增 `isCertificateError` / `insecureGet` / `fetchUrlBuffer`：仍先用正常 `fetch`；**只有遇到证书类错误**（`UNABLE_TO_VERIFY_LEAF_SIGNATURE`、`SELF_SIGNED_CERT_IN_CHAIN` 等）才回退到原生 `https` 请求（`rejectUnauthorized:false`，自动跟随重定向）。仅用于 GitHub 更新源；下载的 zip 仍有大小、ZIP 结构、版本号校验。`fetchLatestRelease`、`fetchLatestReleaseViaPage`、`downloadReleaseZip` 全部改用它。
+- `lib/companion.js`：把 `installUpdate()` 的解压→校验→备份→替换→HMR 热重载部分抽成可复用的 `applyUpdateZip()`；`installUpdate()` 增加 `E_UPDATE_CHECK` 报错透传。
+- 新增 DSH 工具 **`unipus_update_plugin`**（`lib/dsh-tool.mjs` 的 `createUpdateTool`，在 `index.js` 注册）：用户对 AI 说“更新 U校园插件”即可：
+  - 不带参数 → `installLatestFromRepo()`：检查 GitHub 最新 Release → 下载 zip → 解压校验 → 备份并原地替换已安装插件文件 → 通过 DSH HMR 热重载（无需手动重启）。
+  - 带 `zipPath` → `installLocalUpdateZip(zipPath)`：直接安装已经从仓库 Release 页面下载到本地的 release zip。
+- 客户端“检查更新失败”的提示补充：也可以直接对 AI 说“更新 U校园插件”自动下载并安装。
+
+### 测试
+
+- `node tests/unit.mjs`：36 passed / 0 failed；语法检查通过。
+- 实测：用 DSH 的 Node 复现出 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，修复后 `fetchLatestRelease` 成功拿到 2.29.0 与 asset 信息；下载真实 release zip（139260 字节）→ 解压 → 临时插件目录 `installUpdate()` 成功（28 个文件、reload hook 被调用 1 次）。
+
+## 2.29.0 — 2026-12-23
+
+**主题**：修复“未满分重做”在 DSH 桥接（`unipus_answer_quiz`）路径下未满分题被无限重发的问题。
+
+### 问题
+
+- 2.26 的“未满分则跳过”（`autoSkipped` + `log.autoFullScoreMissed`）只写在 `runAutoLoop()` 的 outcome 分支（外部 AI 直答路径）。
+- DSH 桥接路径走 `submitQuizAnswers()`：提交后 `verifyTaskOutcome` → status `done`（任务已通过）→ 直接 `log autoTaskDone` → `resumeAutoLoop()`，**没有 autoSkipped** → `pendingRequired()` 仍包含这道仍未满分的题 → 同一题被反复重发（实测 94 分翻译题循环提示）。
+- 另外一个分数坑：`Number(null)=0` 的问题 2.26 已修（`task.score` null 守卫）。
+
+### 修复
+
+- `lib/companion.js` `submitQuizAnswers()`：`outcome.status === 'done'` 时，若 `autoOptions.fullScore` 且 `task.kind === 'quiz'` 且 `task.score` 已知且 `< 100` → `autoSkipped.add(task.id)` + `log('autoFullScoreMissed', …)`；否则照旧 `autoTaskDone`。
+- 与 `runAutoLoop()` 的外部 AI 路径行为保持一致（每题只重做一轮，未满分跳过）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed；语法检查通过。
+
+## 2.28.0 — 2026-12-23
+
+**主题**：文案调整——“满分重做”改名为“未满分重做”。
+
+### 变更
+
+- `client.js`：`fullScoreRedo` 文案 `满分重做` → `未满分重做`；`log.autoFullScoreMissed` 文本同步为“未满分重做未达成：…”。
+- `lib/companion.js` 注释同步措辞；逻辑无改动（仍为 2.27 的可选勾选项 `fullScoreOpt` → `auto/start fullScore`）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+
+## 2.27.0 — 2026-12-23
+
+**主题**：把“满分重做”从独立按钮改为「开始自动学习」的可选勾选项（默认不勾选）。
+
+### 变更
+
+- `client.js`：自动学习区新增复选框 **“满分重做 · 未满分 N 题”**（`fullScoreOpt` state，默认 false）。勾选后点「开始自动学习」→ `auto/start` 带 `fullScore: true`；不勾选保持原行为（只做未完成任务）。
+- 「开始自动学习」按钮 disabled 条件：没有未完成任务时，若勾选了满分重做且存在未满分候选（score<100 的已通过计分题）仍可点。
+- 去掉独立的「满分重做」按钮 / `handleFullScoreStart`。
+- 字典：`fullScoreHint`、`fullScoreOptionCount` 文案更新；复选框在自动学习运行中禁用。
+- 服务端逻辑沿用 2.26.0（`autoOptions.fullScore` → `pendingRequired` 追加未满分题 → `runAutoLoop` 放行重做一轮）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+
+## 2.26.0 — 2026-12-23
+
+**主题**：新增“满分重做”模式：把已通过但未满分的必修计分题重做一遍。
+
+### 功能说明
+
+- `auto/start` 新增 `fullScore: true` 选项（面板新增“满分重做”按钮）：`pendingRequired()` 在原有未完成项之外，把 `required && kind === 'quiz' && graded !== false && 已通过 && 分数已知 && 分数 < 100` 的任务也加入队列。
+- `runAutoLoop` 的 `task.complete` 跳过条件放行这类任务（只重做“已通过但未满分”的计分题，其他已通过任务不动）；提交并验收后：
+  - 得分变 100 → 正常 `autoTaskDone`；
+  - 仍然 < 100 → `autoSkipped.add(task.id)` + 日志 `autoFullScoreMissed`，每题只重做一轮，避免死循环。
+- `client.js`：自动学习区新增“满分重做”按钮（`fullScoreCandidates` 为空时禁用）+ 文案 `fullScoreRedo` / `fullScoreHint` / `log.autoFullScoreMissed`。
+- 修正 `Number(null) = 0` 导致 score 未知的已通过题被误算作“未满分”（对 score 做 null/undefined 守卫）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+- `pendingRequired` 逻辑验证：normal 只含未完成；fullScore 模式加入 complete+80 的 quiz，排除 100 / 未计分 / score=null 的题。
+
+## 2.25.0 — 2026-12-23
+
+**主题**：修复段落匹配题（下拉选择）选项较多时点不中的问题。
+
+### 问题
+
+- 段落匹配题（“identify the paragraph from which …”）是下拉选择题。当文章段落多、选项较多时（例如 `Pursue your dream > iExplore 1 > Understanding the text > Task 3` 有 Para. 1–Para. 12 共 12 个选项），下拉菜单有最大高度（约 250px）并在菜单内部滚动，**靠后的选项（Para. 11 / Para. 12）被裁剪在菜单可视区之外**。
+- `dropdownOptionTarget` 只用 `isVis` 判断选项“可见”（只看宽高 / display / visibility / opacity，**不看是否被裁剪**），直接返回被裁剪选项 rect 的中心坐标；点击落在菜单之外（或视口之外）→ `E_CLICK_VIEWPORT：点击目标不在视口内` → `提交答案失败：点击目标不在视口内。`，该题被记错并跳过。
+- 12-22 的自动学习记录里：`Culture counts iExplore 1 Task 3`（7 选项）、`Pursue your dream iExplore 1 / iExplore 2 Task 3`（12 选项）、`For a better planet iExplore 1 / iExplore 2 Task 2` 等段落题都因此失败；7 个选项以内的短下拉正常。
+
+### 修复
+
+- `lib/pages/player.js`（page lib 版本 14 → 15）：`dropdownOptionTarget` 找到目标选项后先
+  `el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })` 把它滚进菜单可视区，再 `elInfo(el)` 取 rect 中心坐标。
+- `tests/unit.mjs`：version 断言 15，并加入 scrollIntoView token 断言。
+
+### 验证
+
+- 修复前（2.24.0，`Pursue your dream iExplore1 Task 3`，12 选项，答案 F,L,D,A,K,C,I）：`applyAnswers` 在 Para. 12 / Para. 11 选中失败，复现 `E_CLICK_VIEWPORT`。
+- 修复后同一题：7/7 全 selected（含 Para. 12 → L、Para. 11 → K），`submitCurrent` 提交成功，**100 分**（12-23 09:52:54）。
+- 7 选项题（`Culture counts iExplore1 Task 3`）在 2.24 与 2.25 下 `applyAnswers` + `submitCurrent` 均成功 100 分。
+- `node tests/unit.mjs`：35 passed / 0 failed；`node tests/client-contract.mjs`：通过（279 键一致）。
+
+## 2.24.0 — 2026-12-23
+
+**主题**：真正的自动更新——修复下载/检查不稳定导致的频繁失败，把“点击更新”升级为 下载→校验→解压→备份→原地替换→HMR 热重载（无需手动装 zip / 重启）。
+
+### 问题（为什么总是“不能自动更新”）
+
+- “点击更新”下载用 `browser_download_url`（github.com），该域名经常访问不了/超时；失败后只打开 Release 页面，实际没更新。
+- 旧 zip 只要“文件存在且 size>0”就直接复用；下载又直接写最终路径，中断会留下残包，之后每次都被当成已下载。
+- 没有 zip 完整性 / 大小 / 版本校验，残缺包也照样算“成功”。
+- 下载完还要手动去 DSH 插件页装 zip、完整重启，流程经常卡住。
+- 更新检查只请求 `api.github.com`，偶发失败后只能等 10 分钟 TTL。
+
+### 修复
+
+- `lib/update.mjs`
+  - `parseRelease` 保留 `assetApiUrl`（GitHub API asset 端点，`Accept: application/octet-stream`）、`assetSize`、`assetDigest`。
+  - `downloadReleaseZip` 支持 URL 列表：优先 API asset 端点，失败回退 `browser_download_url`；每个 URL 重试 2 次；校验 HTTP 状态、非空、`assetSize` 一致、ZIP 头 + EOCD；先写 `.part` 再原子 rename；**不再复用旧 zip**。
+  - 新增 `readZipEntries` / `extractZip`（纯 Node zlib 解析中央目录，支持 stored/deflate，防路径穿越）、`findPackageRoot`（按 `@local/unipus-study-companion` 校验 package.json）、`copyDirectory`。
+  - `fetchLatestRelease` 失败重试 1 次（1.2s 间隔）；仍失败则回退 `github.com/.../releases/latest`（跟随 302 从最终 URL 解析 tag，构造下载地址）。自定义 `DSH_UNIPUS_UPDATE_URL` 不触发回退。
+- `lib/companion.js`
+  - 新增 `installUpdate()`：下载 → 解压 → 校验 `package.json` 版本 === latest 且含 `index.js` → 备份到 `<dataDir>/updates/backup-<from>-<ts>/` → `copyDirectory` 覆盖插件目录 → 700ms 后调用 reload hook（`hmr.runExclusive(() => hmr.reconcileProfile())`）热重载。
+  - 新 action `update/install`（也在 auto/刷课时白名单内）；`publicUpdate()` 增加 `installing`；`dispose()` 清理 reload 定时器。
+- `index.js`：通过 `ctx.get('hmr')` 把 `reconcileProfile` 接成 reload hook。
+- `client.js`：更新横幅按钮改调 `update/install`，新增 `updateInstalling`、`log.updateInstalled`、`log.updateRestartRequired`、`error.E_UPDATE_BUSY / E_UPDATE_BAD_PACKAGE / E_UPDATE_INSTALL`。
+
+### 测试
+
+- `node --check`（index.js、lib/update.mjs、lib/companion.js、client.js、tests/unit.mjs）：通过
+- `node tests/unit.mjs`：34 passed / 0 failed（新增 zip 解压 / 找包根 / 复制 1 项）
+- `node tests/client-contract.mjs`：通过（279 键中英文一致）
+- 真实数据验证：真实 2.23.0 release zip 解压 28 个文件、找到根目录、版本 2.23.0；真实 API：latest 2.23.0、assetSize 132304；API asset 端点下载 132304 字节一致。
 
 ## Android 客户端 1.1.1 — 2026-12-23
 
@@ -203,6 +350,7 @@ Windows/
 - Agent 沙箱内 Electron 无法完整启动（mistake.md #14），UI 层需在真实桌面运行 `start.cmd` 验证；`npm install` 后若 electron 二进制缺失按 mistake.md #14 附注手动安装。
 - sidecar 运行时依赖宿主 Node 提供的 `fetch`（Node 18+）；WebSocket 已内置，不再要求 Node 22。
 - 打包（electron-builder NSIS）配置已就绪但未出安装包；Android 端（第二阶段）待启动。
+
 
 ## 2.23.0 — 2026-12-23
 

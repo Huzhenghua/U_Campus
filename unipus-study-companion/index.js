@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { CompanionService } from './lib/companion.js';
-import { createQuizTool } from './lib/dsh-tool.mjs';
+import { createQuizTool, createUpdateTool } from './lib/dsh-tool.mjs';
 
 export const inject = ['webServer'];
 
@@ -15,7 +15,22 @@ export function apply(ctx, config = {}) {
   const dataDir = typeof config.dataDir === 'string' && config.dataDir.trim()
     ? path.resolve(config.dataDir.trim())
     : defaultDataDir();
-  const service = new CompanionService({ dataDir });
+  // After an in-place auto-update the plugin asks DSH's HMR service to reconcile the profile:
+  // it detects the changed files and restarts the bundle with the new code (no manual restart).
+  const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : undefined;
+  const reload = hmr && typeof hmr.reconcileProfile === 'function'
+    ? () => {
+      const run = () => hmr.reconcileProfile();
+      try {
+        const pending = typeof hmr.runExclusive === 'function' ? hmr.runExclusive(run) : run();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    : null;
+  const service = new CompanionService({ dataDir, reload });
 
   ctx.effect(
     () => ctx.webServer.register({
@@ -38,6 +53,10 @@ export function apply(ctx, config = {}) {
     subCtx.effect(
       () => subCtx.tools.register(createQuizTool(service)),
       'unipus-study-companion: answer tool',
+    );
+    subCtx.effect(
+      () => subCtx.tools.register(createUpdateTool(service)),
+      'unipus-study-companion: update tool',
     );
   });
 

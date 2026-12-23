@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flattenTaskTree, playerUrlFor, classifySnapshot, publicQuizSnapshot, pickRandomHoursTask, shouldRedoTask, decryptUnipusPayload, parseUnipusJson, buildVocabPracticePayload } from '../lib/player.mjs';
 import { normalizeCourses } from '../lib/app.mjs';
@@ -10,12 +12,42 @@ import { buildSolverMessages, parseSolverResponse } from '../lib/ai.mjs';
 import { createQuizTool, formatQuizPrompt, QUIZ_TOOL_NAME } from '../lib/dsh-tool.mjs';
 import { classifyQuestionTypes } from '../lib/quiz-types.mjs';
 import { SHUTDOWN_DELAY_SECONDS, shutdownArgsFor, cancelShutdownArgsFor, scheduleSystemShutdown } from '../lib/power.mjs';
-import { compareVersions, parseRelease } from '../lib/update.mjs';
+import { compareVersions, parseRelease, readZipEntries, extractZip, findPackageRoot, copyDirectory } from '../lib/update.mjs';
 
 let passed = 0;
 const failures = [];
 function test(name, fn) {
   try { fn(); passed += 1; } catch (error) { failures.push({ name, error: String(error?.message || error) }); }
+}
+
+const asyncTests = [];
+function testAsync(name, fn) { asyncTests.push({ name, fn }); }
+
+// Minimal stored-only ZIP builder used by the update tests.
+function buildStoredZip(files) {
+  const bits = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const data = Buffer.from(content, 'utf8');
+    const nameBuf = Buffer.from(name, 'utf8');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(0, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26); local.writeUInt16LE(0, 28);
+    bits.push(local, nameBuf, data);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0, 8); cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(0, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28); cd.writeUInt32LE(offset, 42);
+    central.push(cd, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const cdBuf = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...bits, cdBuf, eocd]);
 }
 
 test('builds the expected ucontent player URL and keeps the tutorial hash empty', () => {
@@ -237,7 +269,7 @@ test('unit labels are attached to required tasks even when unit names omit the U
 test('four exercise types expose targeted prompts, word banks, directions and textarea limits', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['getWordBank', 'question-material-banked-cloze-reply .option-wrapper .option', 'question-inputbox-header', 'data-count', '[blank#', 'wordBank', 'directions', 'version: 14']) {
+  for (const token of ['getWordBank', 'question-material-banked-cloze-reply .option-wrapper .option', 'question-inputbox-header', 'data-count', '[blank#', 'wordBank', 'directions', 'version: 15']) {
     assert.ok(pageLib.includes(token), 'page library must support the four exercise types: ' + token);
   }
   const snap = {
@@ -303,7 +335,7 @@ test('inline dropdown exercises are exposed as quiz choices and keep option meta
   assert.equal('wrapperIndex' in pub.choices[0], false, 'internal wrapper index must not leak to the panel');
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['.scoop-select-wrapper', 'scoop-select-dropdown', 'getDropdownGroups', 'dropdownTriggerTarget', 'dropdownOptionTarget', 'dropdownState', 'version: 14']) {
+  for (const token of ['.scoop-select-wrapper', 'scoop-select-dropdown', 'getDropdownGroups', 'dropdownTriggerTarget', 'dropdownOptionTarget', 'dropdownState', 'version: 15', "el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })"]) {
     assert.ok(pageLib.includes(token), 'page library must support inline dropdowns: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -415,7 +447,7 @@ test('gotoLeaf waits for the SPA hash route instead of reloading 900ms after nav
 test('wrong-task redirects are detected and never played as the requested task', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 14', 'function leafPath()', 'leafPath: leafPath()', 'function noticeButton()']) {
+  for (const token of ['version: 15', 'function leafPath()', 'leafPath: leafPath()', 'function noticeButton()']) {
     assert.ok(pageLib.includes(token), 'page library must expose leafPath and broader notice detection: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -431,7 +463,7 @@ test('wrong-task redirects are detected and never played as the requested task',
 test('video playback seeks to a random point in the last 1-4 seconds and falls back to rate when seeking fails', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 14', "action === 'seekNearEnd'", 'minOffset = 1', 'maxOffset = Number.isFinite(r) && r > minOffset ? r : 4', 'Math.random() * Math.max(0, cappedMax - minOffset)', 'el.seekable', 'el.currentTime = target']) {
+  for (const token of ['version: 15', "action === 'seekNearEnd'", 'minOffset = 1', 'maxOffset = Number.isFinite(r) && r > minOffset ? r : 4', 'Math.random() * Math.max(0, cappedMax - minOffset)', 'el.seekable', 'el.currentTime = target']) {
     assert.ok(pageLib.includes(token), 'page library must seek to a random point in the last 1-4 seconds: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -443,7 +475,7 @@ test('video playback seeks to a random point in the last 1-4 seconds and falls b
 test('late learning notices are dismissed before resuming media or submitting', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  assert.ok(pageLib.includes('version: 14'), 'page library version must bump to 14');
+  assert.ok(pageLib.includes('version: 15'), 'page library version must bump to 15');
   assert.ok(pageLib.includes('notice: noticeTarget()'), 'mediaCmd must report a visible notice');
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
   for (const token of ["if (r?.notice)", "reason: 'notice-blocked'", 'if (snap.noticeVisible)', 'Some learning notices appear slightly after']) {
@@ -454,7 +486,7 @@ test('late learning notices are dismissed before resuming media or submitting', 
 test('submitted exercise score is extracted from the page and surfaced in results', () => {
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['.course-page-tip-score', '.course-page-tip-time', 'function pageResult()', 'version: 14', 'result: pageResult()']) {
+  for (const token of ['.course-page-tip-score', '.course-page-tip-time', 'function pageResult()', 'version: 15', 'result: pageResult()']) {
     assert.ok(pageLib.includes(token), 'page library must extract submission score: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -592,7 +624,9 @@ test('completed tasks are never re-answered and low scores are informational onl
     'needsRedo: Boolean(task.needsRedo)',
     "this.log('autoRedoNeeded'",
     'task.needsRedo = shouldRedoTask(task)',
-    'task.required && !task.complete && !this.autoSkipped.has(task.id)',
+    'const fullScore = Boolean(this.autoOptions && this.autoOptions.fullScore);',
+    "const fullScoreRedo = Boolean(this.autoOptions.fullScore) && task.kind === 'quiz' && task.complete",
+    "this.log('autoFullScoreMissed'",
     'const done = required.filter((task) => task.complete).length',
     'if (task.complete) {',
   ]) {
@@ -606,6 +640,9 @@ test('completed tasks are never re-answered and low scores are informational onl
   assert.equal(client.includes('!isTaskComplete(task) || task.needsRedo'), false, 'completed tasks must not re-enter the pending list');
   assert.equal(client.includes("status === 'redo-needed'"), false, 'redo-needed result label must be removed');
   assert.equal(client.includes('state.requiredRedo > 0'), false, 'redo summary chip must be removed');
+  for (const token of ['fullScoreRedo', 'fullScoreOpt', 'fullScore: fullScoreOpt', 'fullScoreCandidates', 'fullScoreOptionCount', "type: 'checkbox'"]) {
+    assert.ok(client.includes(token), 'panel must offer the optional full-score redo checkbox: ' + token);
+  }
 });
 
 test('brush-hours mode opens a random required page and keeps activity alive', () => {
@@ -622,7 +659,7 @@ test('brush-hours mode opens a random required page and keeps activity alive', (
 
   const here = new URL('.', import.meta.url);
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['version: 14', 'function idlePrompt()', '长时间未操作', 'idlePrompt: Boolean(idle.found)', 'idlePrompt,']) {
+  for (const token of ['version: 15', 'function idlePrompt()', '长时间未操作', 'idlePrompt: Boolean(idle.found)', 'idlePrompt,']) {
     assert.ok(pageLib.includes(token), 'page library must detect inactivity prompts: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -845,7 +882,7 @@ test('paragraph matching, sequence matching, vocabulary cards and pure reading a
   assert.equal(tasks[1].likelyManual, false, 'vocabulary cards must not be treated as manual');
 
   const pageLib = fs.readFileSync(fileURLToPath(new URL('../lib/pages/player.js', here)), 'utf8');
-  for (const token of ['function getSequence()', 'function sequenceDragTargets', 'sequenceState, sequenceDragTargets', 'sequence: getSequence()', 'richText:', 'vocabulary:', 'version: 14']) {
+  for (const token of ['function getSequence()', 'function sequenceDragTargets', 'sequenceState, sequenceDragTargets', 'sequence: getSequence()', 'richText:', 'vocabulary:', 'version: 15']) {
     assert.ok(pageLib.includes(token), 'page library must support sequence/vocabulary/rich text: ' + token);
   }
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
@@ -873,27 +910,74 @@ test('update checker compares versions, picks the release zip, and is wired to t
     body: 'notes',
     assets: [
       { name: 'readme.txt', browser_download_url: 'https://example.com/readme.txt' },
-      { name: 'unipus-study-companion-2.21.0.zip', browser_download_url: 'https://example.com/unipus-study-companion-2.21.0.zip' },
+      { name: 'unipus-study-companion-2.21.0.zip', browser_download_url: 'https://example.com/unipus-study-companion-2.21.0.zip', url: 'https://api.github.com/repos/Huzhenghua/U_Campus/releases/assets/42', size: 123456, digest: 'sha256:abc' },
     ],
   }, '2.20.0');
   assert.equal(release.latest, '2.21.0');
   assert.equal(release.current, '2.20.0');
   assert.equal(release.zipName, 'unipus-study-companion-2.21.0.zip');
   assert.equal(release.downloadUrl, 'https://example.com/unipus-study-companion-2.21.0.zip');
+  assert.equal(release.assetApiUrl, 'https://api.github.com/repos/Huzhenghua/U_Campus/releases/assets/42');
+  assert.equal(release.assetSize, 123456);
   assert.equal(release.url, 'https://github.com/Huzhenghua/U_Campus/releases/tag/v2.21.0');
 
   const here = new URL('.', import.meta.url);
   const updateLib = fs.readFileSync(fileURLToPath(new URL('../lib/update.mjs', here)), 'utf8');
-  for (const token of ['export const UPDATE_CHECK_TTL_MS', 'export const UPDATE_RETRY_MS', 'compareVersions', 'fetchLatestRelease']) {
+  for (const token of ['export const UPDATE_CHECK_TTL_MS', 'export const UPDATE_RETRY_MS', 'compareVersions', 'fetchLatestRelease', 'fetchLatestReleaseViaPage', 'export function extractZip', 'export function findPackageRoot', 'export function copyDirectory', 'assetApiUrl', 'expectedSize']) {
     assert.ok(updateLib.includes(token), 'update library must expose check helpers: ' + token);
   }
   const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
-  for (const token of ['maybeCheckUpdate(', 'publicUpdate()', "case 'update/check'", "case 'update/open'", "case 'update/dismiss'", "log('updateAvailable'", "log('updateDownloaded'", 'update: this.publicUpdate()', 'this.maybeCheckUpdate().catch(() => {});', "const ttl = this.update.error ? UPDATE_RETRY_MS : UPDATE_CHECK_TTL_MS;"]) {
+  for (const token of ['maybeCheckUpdate(', 'publicUpdate()', "case 'update/check'", "case 'update/open'", "case 'update/install'", "case 'update/dismiss'", 'async installUpdate()', 'scheduleReloadAfterUpdate()', "log('updateAvailable'", "log('updateDownloaded'", "log('updateInstalled'", 'update: this.publicUpdate()', 'this.maybeCheckUpdate().catch(() => {});', "const ttl = this.update.error ? UPDATE_RETRY_MS : UPDATE_CHECK_TTL_MS;"]) {
     assert.ok(companion.includes(token), 'companion must check and expose plugin updates: ' + token);
   }
   const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');
-  for (const token of ['ucp-update', 'updateAvailableTitle', 'updateNow', "request('update/open')", "request('update/dismiss')", 'log.updateDownloaded', "request('update/check')", 'updateCheckNow', 'updateCheckFailed']) {
+  for (const token of ['ucp-update', 'updateAvailableTitle', 'updateNow', "request('update/install')", "request('update/dismiss')", 'log.updateDownloaded', 'log.updateInstalled', 'updateInstalling', "request('update/check')", 'updateCheckNow', 'updateCheckFailed']) {
     assert.ok(client.includes(token), 'panel must show the update reminder, manual check entry, and update button: ' + token);
+  }
+});
+
+test('AI update tool + TLS-fallback fetch: repo-based install is exposed to the DSH AI', () => {
+  const here = new URL('.', import.meta.url);
+  const tool = fs.readFileSync(fileURLToPath(new URL('../lib/dsh-tool.mjs', here)), 'utf8');
+  for (const token of ['unipus_update_plugin', 'createUpdateTool', 'installLatestFromRepo', 'installLocalUpdateZip', 'zipPath']) {
+    assert.ok(tool.includes(token), 'AI update tool must be complete: ' + token);
+  }
+  const index = fs.readFileSync(fileURLToPath(new URL('../index.js', here)), 'utf8');
+  assert.ok(index.includes('createUpdateTool'), 'index.js must register the AI update tool');
+  const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
+  for (const token of ['installLatestFromRepo', 'installLocalUpdateZip', 'applyUpdateZip', 'E_UPDATE_CHECK']) {
+    assert.ok(companion.includes(token), 'companion must expose repo/local AI update entry: ' + token);
+  }
+  const updateLib = fs.readFileSync(fileURLToPath(new URL('../lib/update.mjs', here)), 'utf8');
+  for (const token of ['isCertificateError', 'insecureGet', 'fetchUrlBuffer', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']) {
+    assert.ok(updateLib.includes(token), 'update fetch must fall back on certificate errors: ' + token);
+  }
+});
+
+test('auto-update zip helpers extract the release package, locate its root, and copy over an install', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ucp-update-test-'));
+  try {
+    const zipPath = path.join(tmp, 'pkg.zip');
+    fs.writeFileSync(zipPath, buildStoredZip([
+      ['unipus-study-companion/package.json', JSON.stringify({ name: '@local/unipus-study-companion', version: '9.9.9' })],
+      ['unipus-study-companion/index.js', 'export const apply = () => {};\n'],
+    ]));
+    const entries = readZipEntries(fs.readFileSync(zipPath));
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].name, 'unipus-study-companion/package.json');
+    const unpacked = path.join(tmp, 'unpacked');
+    assert.equal(extractZip(zipPath, unpacked).files, 2);
+    const root = findPackageRoot(unpacked);
+    assert.equal(root, path.join(unpacked, 'unipus-study-companion'));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '9.9.9');
+    const installed = path.join(tmp, 'installed');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'old.txt'), 'old');
+    copyDirectory(root, installed);
+    assert.ok(fs.existsSync(path.join(installed, 'index.js')));
+    assert.ok(fs.existsSync(path.join(installed, 'old.txt')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
@@ -922,6 +1006,55 @@ test('human-like pacing, submit review pause, and vocabulary practice delays low
     assert.ok(companion.includes(token), 'companion must pace vocabulary practice and task gaps: ' + token);
   }
 });
+
+testAsync('auto-update: installUpdate downloads, verifies, replaces files, and schedules the reload hook', async () => {
+  const { CompanionService } = await import('../lib/companion.js');
+  const http = await import('node:http');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ucp-e2e-update-'));
+  const oldEnv = process.env.DSH_UNIPUS_DISABLE_UPDATE_CHECK;
+  process.env.DSH_UNIPUS_DISABLE_UPDATE_CHECK = '1';
+  let server;
+  try {
+    const pluginRoot = path.join(tmp, 'plugin');
+    fs.mkdirSync(path.join(pluginRoot, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(pluginRoot, 'package.json'), JSON.stringify({ name: '@local/unipus-study-companion', version: '1.0.0' }));
+    fs.writeFileSync(path.join(pluginRoot, 'index.js'), 'old-index');
+    fs.writeFileSync(path.join(pluginRoot, 'lib', 'old.txt'), 'old');
+    const dataDir = path.join(tmp, 'data');
+    const zipBuf = buildStoredZip([
+      ['unipus-study-companion/package.json', JSON.stringify({ name: '@local/unipus-study-companion', version: '9.9.9' })],
+      ['unipus-study-companion/index.js', 'new-index'],
+      ['unipus-study-companion/lib/new.mjs', 'export const x = 1;'],
+    ]);
+    server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/zip' }); res.end(zipBuf); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    let reloads = 0;
+    const svc = new CompanionService({ dataDir, pluginRoot, reload: () => { reloads += 1; } });
+    svc.update = { ...svc.update, current: '1.0.0', latest: '9.9.9', available: true, checkedAt: Date.now(),
+      zipName: 'unipus-study-companion-9.9.9.zip', downloadUrl: `http://127.0.0.1:${port}/pkg.zip`, assetApiUrl: '', assetSize: zipBuf.length };
+    const result = await svc.installUpdate();
+    assert.equal(result.updated, true);
+    assert.equal(result.from, '1.0.0');
+    assert.equal(result.latest, '9.9.9');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version, '9.9.9');
+    assert.equal(fs.readFileSync(path.join(pluginRoot, 'index.js'), 'utf8'), 'new-index');
+    assert.ok(fs.existsSync(path.join(pluginRoot, 'lib', 'new.mjs')));
+    assert.ok(fs.existsSync(path.join(pluginRoot, 'lib', 'old.txt')), 'existing files are kept');
+    assert.ok(fs.existsSync(result.backup) && fs.existsSync(path.join(result.backup, 'package.json')));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(result.backup, 'package.json'), 'utf8')).version, '1.0.0');
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    assert.equal(reloads, 1, 'reload hook is called after install');
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (oldEnv === undefined) delete process.env.DSH_UNIPUS_DISABLE_UPDATE_CHECK; else process.env.DSH_UNIPUS_DISABLE_UPDATE_CHECK = oldEnv;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+for (const { name, fn } of asyncTests) {
+  try { await fn(); passed += 1; } catch (error) { failures.push({ name, error: String(error?.message || error) }); }
+}
 
 const result = { ok: failures.length === 0, passed, failed: failures.length, failures };
 console.log(JSON.stringify(result, null, 2));

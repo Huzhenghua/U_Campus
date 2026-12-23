@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { configureHome, findEdge, openTab, browserStatus, closeBrowser } from './browser.mjs';
 import { checkAppSession, fetchCourses, isBrowserRunning } from './app.mjs';
@@ -28,8 +29,11 @@ import {
   UPDATE_CHECK_TTL_MS,
   UPDATE_RETRY_MS,
   compareVersions,
+  copyDirectory,
   downloadReleaseZip,
+  extractZip,
   fetchLatestRelease,
+  findPackageRoot,
   openExternalUrl,
   readCurrentVersion,
   revealFileInFolder,
@@ -42,8 +46,8 @@ import { formatQuizPrompt } from './dsh-tool.mjs';
 
 const ROUTE_PREFIX = '/plugins/unipus-study-companion/api';
 const APP_HOME = 'https://uai.unipus.cn/app/home';
-const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel', 'update/check', 'update/open', 'update/dismiss']);
-const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close', 'update/check', 'update/open', 'update/dismiss']);
+const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel', 'update/check', 'update/open', 'update/install', 'update/dismiss']);
+const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close', 'update/check', 'update/open', 'update/install', 'update/dismiss']);
 
 function formatSpan(totalSeconds) {
   const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -162,9 +166,15 @@ function publicTask(task) {
 }
 
 export class CompanionService {
-  constructor({ dataDir }) {
+  constructor({ dataDir, reload = null, pluginRoot = null }) {
     configureHome(dataDir);
     this.dataDir = dataDir;
+    // Directory holding the installed bundle (package.json, lib/, ...). Injectable for tests.
+    this.pluginRoot = pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    // Called after an in-place update replaced the plugin files: the host hot-reloads the bundle
+    // (DSH hmr.reconcileProfile). Absent in tests / hosts without HMR.
+    this.reloadHook = typeof reload === 'function' ? reload : null;
+    this.reloadTimer = null;
     this.queue = Promise.resolve();
     this.auth = null; // kept in memory only; never returned to the Client or logged
     this.user = null;
@@ -185,7 +195,7 @@ export class CompanionService {
     this.disposed = false;
     this.auto = idleAuto();
     this.autoSkipped = new Set();
-    this.autoOptions = { mediaTimeoutMs: 900000, studySeconds: null, useAi: true };
+    this.autoOptions = { mediaTimeoutMs: 900000, studySeconds: null, useAi: true, fullScore: false };
     this.autoLoop = null;
     this.hours = idleHours();
     this.hoursTask = null;
@@ -208,6 +218,9 @@ export class CompanionService {
       publishedAt: null,
       checkedAt: 0,
       checking: false,
+      installing: false,
+      assetApiUrl: '',
+      assetSize: 0,
       error: null,
       dismissedVersion: '',
       loggedVersion: '',
@@ -226,6 +239,7 @@ export class CompanionService {
       zipName: u.zipName,
       checkedAt: u.checkedAt,
       checking: Boolean(u.checking),
+      installing: Boolean(u.installing),
       dismissed: Boolean(u.dismissedVersion && u.dismissedVersion === u.latest),
       error: u.error || null,
     };
@@ -293,6 +307,98 @@ export class CompanionService {
 
   dismissUpdate() {
     this.update.dismissedVersion = this.update.latest || '';
+  }
+
+  // True one-click auto-update: download -> verify -> extract -> backup -> replace files in the
+  // installed plugin directory -> ask DSH's HMR service to reload the running bundle.
+  async installUpdate() {
+    if (this.update.installing) throw new CompanionError('E_UPDATE_BUSY', '已有更新正在进行，请稍候。');
+    if (!this.update.available) await this.maybeCheckUpdate(true);
+    if (this.update.error) throw new CompanionError('E_UPDATE_CHECK', '检查更新失败：' + this.update.error);
+    if (!this.update.available) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
+    const from = this.update.current;
+    const latest = this.update.latest;
+    if (compareVersions(latest, from) <= 0) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
+    const zipName = this.update.zipName || `unipus-study-companion-${latest}.zip`;
+    const zipPath = path.join(this.dataDir, 'updates', zipName);
+    this.update.installing = true;
+    try {
+      await downloadReleaseZip([this.update.assetApiUrl, this.update.downloadUrl], zipPath, {
+        expectedSize: this.update.assetSize || 0,
+      });
+      return await this.applyUpdateZip(zipPath, { from, latest });
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      throw new CompanionError('E_UPDATE_INSTALL', '自动更新失败：' + (error?.message || error));
+    } finally {
+      this.update.installing = false;
+    }
+  }
+
+  // Extract a downloaded release zip, verify it, back up the current plugin, replace files in
+  // place, and schedule DSH's HMR reload. Shared by the panel update button and the AI update tool.
+  async applyUpdateZip(zipPath, { from = this.update.current, latest = this.update.latest } = {}) {
+    if (!zipPath || !fs.existsSync(zipPath)) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '找不到更新包：' + zipPath);
+    const stagingDir = path.join(this.dataDir, 'updates', `staging-${latest || 'current'}`);
+    const pluginRoot = this.pluginRoot;
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    extractZip(zipPath, stagingDir);
+    const stagedRoot = findPackageRoot(stagingDir);
+    if (!stagedRoot) throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：未找到 package.json。');
+    const stagedPkg = JSON.parse(fs.readFileSync(path.join(stagedRoot, 'package.json'), 'utf8'));
+    if (latest && compareVersions(stagedPkg.version, latest) !== 0) {
+      throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包版本不匹配：' + stagedPkg.version);
+    }
+    if (!fs.existsSync(path.join(stagedRoot, 'index.js'))) {
+      throw new CompanionError('E_UPDATE_BAD_PACKAGE', '更新包不完整：缺少 index.js。');
+    }
+    const backupDir = path.join(this.dataDir, 'updates', `backup-${from}-${Date.now()}`);
+    copyDirectory(pluginRoot, backupDir);
+    const copied = copyDirectory(stagedRoot, pluginRoot);
+    const version = String(stagedPkg.version || latest || '');
+    this.log('updateInstalled', { version, from, files: copied });
+    const reloading = this.scheduleReloadAfterUpdate();
+    if (!reloading) this.log('updateRestartRequired', { version });
+    return { updated: true, latest: version, from, files: copied, backup: backupDir, reloading };
+  }
+
+  // 供 DSH 工具 `unipus_update_plugin` 调用：任何对话里的 AI 都可以在用户要求时检查 GitHub 最新
+  // Release、下载并用 applyUpdateZip 原地安装 + 热重载，不需要用户再点面板按钮。
+  async installLatestFromRepo() {
+    this.update.checkedAt = 0;
+    this.update.error = null;
+    await this.maybeCheckUpdate(true);
+    if (this.update.error) throw new CompanionError('E_UPDATE_CHECK', '检查更新失败：' + this.update.error);
+    if (!this.update.available) {
+      return { updated: false, latest: this.update.latest, current: this.update.current };
+    }
+    return await this.installUpdate();
+  }
+
+  // 安装已经下载到本地的 release zip（例如从仓库 Release 页面下载到 Downloads 的文件）。
+  async installLocalUpdateZip(zipPath) {
+    if (this.update.installing) throw new CompanionError('E_UPDATE_BUSY', '已有更新正在进行，请稍候。');
+    this.update.installing = true;
+    try {
+      const resolved = path.resolve(String(zipPath || '').trim());
+      return await this.applyUpdateZip(resolved, { from: this.update.current, latest: '' });
+    } catch (error) {
+      if (error instanceof CompanionError) throw error;
+      throw new CompanionError('E_UPDATE_INSTALL', '自动更新失败：' + (error?.message || error));
+    } finally {
+      this.update.installing = false;
+    }
+  }
+
+  scheduleReloadAfterUpdate() {
+    if (!this.reloadHook) return false;
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = null;
+      try { this.reloadHook(); } catch { /* host decides */ }
+    }, 700);
+    if (this.reloadTimer.unref) this.reloadTimer.unref();
+    return true;
   }
 
   clearDshWaitTimer() {
@@ -390,9 +496,16 @@ export class CompanionService {
 
   pendingRequired() {
     const tasks = this.active?.tasks || [];
-    // 已通过（pass/pass2=1）的任务不再重新作答：平台对重复提交会计 0 分，
-    // 反复重做既无意义也会反复触发“0 分需重做”的死循环。
-    return tasks.filter((task) => task.required && !task.complete && !this.autoSkipped.has(task.id));
+    const fullScore = Boolean(this.autoOptions && this.autoOptions.fullScore);
+    // 默认只处理未完成的必修项。未满分重做模式（auto/start 传 fullScore:true）下，
+    // 已通过但得分不足 100 的计分题也会重新作答（每轮一次；未满分则 autoSkipped 防止死循环）。
+    return tasks.filter((task) => {
+      if (!task.required || this.autoSkipped.has(task.id)) return false;
+      if (!task.complete) return true;
+      return fullScore && task.kind === 'quiz' && task.graded !== false
+        && task.score !== null && task.score !== undefined
+        && Number.isFinite(Number(task.score)) && Number(task.score) < 100;
+    });
   }
 
   publicAuto() {
@@ -786,6 +899,9 @@ export class CompanionService {
     Object.assign(this.active, inventory);
     this.browserRunning = true;
     this.autoSkipped = new Set();
+    // 未满分重做模式需在 pendingRequired() 之前生效（该函数依据 autoOptions.fullScore 决定
+    // 是否把“已通过但未满分”的计分题也放进队列）。
+    this.autoOptions = { ...this.autoOptions, fullScore: payload.fullScore === true };
     const pending = this.pendingRequired();
     const counts = this.counts();
     if (!pending.length) {
@@ -808,6 +924,8 @@ export class CompanionService {
       studySeconds: Number.isFinite(studyRaw) && studyRaw > 0 ? Math.min(studyRaw, 1800) : null,
       dshTimeoutMs: Number.isFinite(dshTimeoutRaw) && dshTimeoutRaw >= 30000 ? Math.min(dshTimeoutRaw, 1800000) : 300000,
       useAi: payload.useAi !== false,
+      // 未满分重做模式：已通过但得分不足 100 的计分题重新作答一次。
+      fullScore: payload.fullScore === true,
     };
     const auto = idleAuto();
     auto.running = true;
@@ -841,7 +959,10 @@ export class CompanionService {
       // skip it instead of jumping to (and replaying) an already finished video.
       // 已通过的任务（含低分）一律不再重新作答：平台对重复提交会计 0 分。
       try { await refreshTaskProgress(this.active, task); } catch {}
-      if (task.complete) {
+      const fullScoreRedo = Boolean(this.autoOptions.fullScore) && task.kind === 'quiz' && task.complete
+        && task.graded !== false && task.score !== null && task.score !== undefined
+        && Number.isFinite(Number(task.score)) && Number(task.score) < 100;
+      if (task.complete && !fullScoreRedo) {
         this.pushResult(task, 'done', { progress: { pass: task.pass, pass2: task.pass2, duration: task.duration, score: task.score } });
         this.log('autoTaskDone', { name: task.name });
         if (task.needsRedo) this.log('autoRedoNeeded', { name: task.name, score: task.score ?? '' });
@@ -1055,7 +1176,15 @@ export class CompanionService {
         continue;
       }
       if (outcome.status === 'done') {
-        this.log('autoTaskDone', { name: task.name });
+        if (this.autoOptions.fullScore && task.kind === 'quiz' && task.complete
+            && task.score !== null && task.score !== undefined
+            && Number.isFinite(Number(task.score)) && Number(task.score) < 100) {
+          // 未满分重做后仍未满分：跳过该题，避免无限重试（题已通过，不阻塞其他题）。
+          this.autoSkipped.add(task.id);
+          this.log('autoFullScoreMissed', { name: task.name, score: task.score });
+        } else {
+          this.log('autoTaskDone', { name: task.name });
+        }
         continue;
       }
       // Never stall the queue: mark this point as handled and move on, regardless of whether
@@ -1440,7 +1569,15 @@ export class CompanionService {
         this.auto.pendingQuiz = null;
         this.pushResult(task, outcome.status, { detail: outcome.detail ?? null, progress: outcome.progress ?? null, kind: 'quiz' });
         if (outcome.status === 'done') {
-          this.log('autoTaskDone', { name: task.name });
+          if (this.autoOptions.fullScore && task.kind === 'quiz' && task.complete
+              && task.score !== null && task.score !== undefined
+              && Number.isFinite(Number(task.score)) && Number(task.score) < 100) {
+            // 未满分重做后仍未满分：标记跳过，防止 DSH 桥接路径无限重发同一题。
+            this.autoSkipped.add(task.id);
+            this.log('autoFullScoreMissed', { name: task.name, score: task.score });
+          } else {
+            this.log('autoTaskDone', { name: task.name });
+          }
         } else if (outcome.status === 'redo-needed') {
           this.autoSkipped.add(task.id);
           this.log('autoRedoNeeded', { name: task.name, score: outcome.progress?.score ?? task.score ?? '' });
@@ -1567,6 +1704,7 @@ export class CompanionService {
         case 'browser/close': await this.closeManagedBrowser(); break;
         case 'update/check': await this.maybeCheckUpdate(true); break;
         case 'update/open': await this.openUpdate(); break;
+        case 'update/install': await this.installUpdate(); break;
         case 'update/dismiss': this.dismissUpdate(); break;
         default: throw new CompanionError('E_UNKNOWN_ACTION', '未知操作。');
       }
@@ -1630,6 +1768,10 @@ export class CompanionService {
 
   dispose() {
     this.disposed = true;
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+      this.reloadTimer = null;
+    }
     this.clearDshWaitTimer();
     this.auto.stopRequested = true;
     if (this.hours) {
