@@ -17,6 +17,7 @@
 | 9 | 2026-12-23 | `lib/quiz-types.mjs` | 普通填空题被误判为摘要/句子填空 | 已解决 |
 | 10 | 2026-12-23 | `lib/player.mjs` | 词汇学练提交返回“题目数量不匹配”/`index out of range` | 已解决 |
 | 11 | 2026-12-23 | `lib/companion.js` | 重复导入 `path` 导致 SyntaxError | 已解决 |
+| 12 | 2026-12-23 | `lib/player.mjs` / `lib/companion.js` | “0 分需重做”误标导致已通过任务被反复作答 | 已解决 |
 
 ## #1 测试用例对象字面量键未加引号导致 SyntaxError
 
@@ -108,3 +109,15 @@
 - **现象**：为版本更新功能在 `lib/companion.js` 顶部添加 `node:fs` 导入时，同时写入了 `import path from 'node:path'`，执行 `node --check lib/companion.js` 报 `SyntaxError: Identifier 'path' has already been declared`。
 - **原因**：`lib/companion.js` 原文件第 1 行已存在 `import path from 'node:path'`，新增导入造成重复声明。
 - **解决**：删除新增的重复 `path` 导入，仅保留原有 `path` 与新增的 `fs`；重新执行 `node --check` 与全部离线测试通过（32 项单元测试、270 键文案一致）。
+
+## #12 “0 分需重做”误标导致已通过任务被反复作答
+
+- **现象**：部分必修练习做完后平台未给出有效评分（`score_avg=0`），插件把它们误标为“0 分需重做”，并每轮自动学习都重新作答一次；重复作答后平台仍计 0 分，形成死循环。
+- **原因**：
+  1. 旧的重做判定只看 `score_avg < 60`，把 0 分也当成“低分”。但实测平台数据表明：`pass/pass2=1` 即已记录通过；对已通过任务的**重复提交平台会正常计 0 分**；未计分题型（任务树 `scoreDetail` 全 0，如 discussion）的 0 分也不代表答错。
+  2. `pendingRequired()` 用 `(!task.complete || task.needsRedo)` 排队，`verifyTaskOutcome` 对低分返回 `redo-needed`，导致已通过任务反复进入队列。
+- **解决**（2.22.0）：
+  1. `flattenTaskTree` 读取任务树 `scoreDetail` 计算 `graded`（含非零权重才参与计分）；新增 `shouldRedoTask(task)`：仅 `graded && 0 < score < 60` 才标记 `needsRedo`，0 分/未计分题型/无分数一律不标记。
+  2. `pendingRequired()` 只保留 `!task.complete`；`runAutoLoop` 对已通过任务直接记 done 并跳过；`verifyTaskOutcome` 不再返回 `redo-needed`（移除 `E_REDO_LOW_SCORE`）；完成判定不再被 `needsRedo` 挡住。
+  3. 面板待办列表只显示未完成任务，移除“需重做”徽章与结果标签；`log.autoRedoNeeded` 改为低分提示（平台已记录通过，不重复作答）。
+  4. 新增 33 项离线测试覆盖新规则；实测数据（90 个已完成练习中 8 个 0 分项）在新规则下全部不再进入重做队列。

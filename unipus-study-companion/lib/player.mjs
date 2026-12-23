@@ -100,6 +100,10 @@ export function flattenTaskTree(tree, progressByUnit) {
                   : 'other';
 
     const unitLabel = /^Unit\b/i.test(unitTitle) ? unitTitle : 'Unit ' + unitNumber;
+    // scoreDetail 是平台为每个题目给出的计分权重；全 0 表示该任务不参与计分
+    // （如 discussion），其 0 分不代表答错，不能作为“需重做”的依据。
+    const scoreDetail = Array.isArray(node.scoreDetail) ? node.scoreDetail : null;
+    const graded = scoreDetail ? scoreDetail.some((value) => Number(value) > 0) : true;
     tasks.push({
       id,
       unit,
@@ -113,6 +117,7 @@ export function flattenTaskTree(tree, progressByUnit) {
       base,
       tab,
       kind,
+      graded,
       required: true,
       complete: pass > 0 || pass2 > 0,
       pass,
@@ -152,6 +157,20 @@ async function fetchUnitProgress(cdp, active, instance, ssoId, units) {
 
 export const REDO_SCORE_THRESHOLD = 60;
 const SCORE_CACHE_TTL = 5 * 60 * 1000;
+
+/**
+ * 低分重做判定。仅当任务参与计分（scoreDetail 有非零权重）、平台记录的分数大于 0 且低于阈值时，
+ * 才标记为“需重做”。pass/pass2=1 表示平台已记录通过；对已通过任务的重复提交平台会正常计 0 分，
+ * 未计分题型（scoreDetail 全 0，如 discussion）的 0 分也不代表答错，这两种 0 分都不触发重做，
+ * 避免把“0 分正常计分”误标为需重做并反复作答。
+ */
+export function shouldRedoTask(task) {
+  if (!task || !task.required) return false;
+  if (task.graded === false) return false;
+  const score = Number(task.score);
+  if (!Number.isFinite(score)) return false;
+  return score > 0 && score < REDO_SCORE_THRESHOLD;
+}
 
 export async function fetchModuleScores(cdp, active, taskIds) {
   const ids = [...new Set((taskIds || []).filter(Boolean))];
@@ -443,7 +462,7 @@ export async function loadInventory(active, { refreshScores = false } = {}) {
         task.score = null;
         task.scorePct = null;
       }
-      task.needsRedo = Boolean(task.required && task.score !== null && task.score < REDO_SCORE_THRESHOLD);
+      task.needsRedo = shouldRedoTask(task);
     }
     let lastRecord = null;
     try {
@@ -487,7 +506,7 @@ export async function refreshTaskProgress(active, task) {
           active.scoreCache = active.scoreCache || {};
           active.scoreCache[task.id] = { ...info, at: Date.now() };
         }
-        task.needsRedo = Boolean(task.required && task.score !== null && task.score < REDO_SCORE_THRESHOLD);
+        task.needsRedo = shouldRedoTask(task);
       } else {
         task.score = null;
         task.scorePct = null;

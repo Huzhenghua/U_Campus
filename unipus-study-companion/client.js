@@ -239,7 +239,7 @@ window.__ModuleLoader__.load({
       'log.autoQuiz': '正在读取练习题：{name}。',
       'log.autoNeedsAnswer': '练习题需要答案：{name}。',
       'log.autoTaskDone': '必修项已完成：{name}。',
-      'log.autoRedoNeeded': '得分 {score} 低于 60，已标记需重做：{name}。',
+      'log.autoRedoNeeded': '得分 {score} 低于 60（平台已记录通过，不重复作答）：{name}。',
       'log.autoTaskVerifyNeeded': '平台尚未标记完成：{name}（{status}）。',
       'log.autoManualSkipped': '已跳过需手动完成的必修项：{name}。',
       'log.autoMobileSkipped': '需在手机端作答，已跳过：{name}。',
@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
       'log.autoQuiz': 'Reading exercise: {name}.',
       'log.autoNeedsAnswer': 'Exercise needs answers: {name}.',
       'log.autoTaskDone': 'Required item complete: {name}.',
-      'log.autoRedoNeeded': 'Scored {score} (below 60), marked for redo: {name}.',
+      'log.autoRedoNeeded': 'Scored {score} (below 60; platform already recorded a pass, not re-answered): {name}.',
       'log.autoTaskVerifyNeeded': 'Platform has not marked it complete: {name} ({status}).',
       'log.autoManualSkipped': 'Skipped a manual-only required item: {name}.',
       'log.autoMobileSkipped': 'Mobile-only exercise skipped: {name}.',
@@ -905,7 +905,6 @@ window.__ModuleLoader__.load({
       };
       const resultLabel = (status) => {
         if (status === 'done') return T('autoResultDone');
-        if (status === 'redo-needed') return T('redoTag');
         if (status === 'verify-needed') return T('autoResultVerifyNeeded');
         if (status === 'manual-or-unsupported') return T('autoResultManual');
         if (status === 'mobile-skipped') return T('autoResultMobile');
@@ -1112,7 +1111,9 @@ window.__ModuleLoader__.load({
       }
 
       const isTaskComplete = (task) => Boolean(task) && (task.complete === true || Number(task.pass || 0) > 0 || Number(task.pass2 || 0) > 0);
-      const pending = state && Array.isArray(state.tasks) ? state.tasks.filter((task) => task.required && (!isTaskComplete(task) || task.needsRedo)) : [];
+      // 已通过（pass/pass2=1）的任务不再进入待完成列表：平台对重复提交会计 0 分，
+      // 低分仅作提示，不作为重新作答的依据。
+      const pending = state && Array.isArray(state.tasks) ? state.tasks.filter((task) => task.required && !isTaskComplete(task)) : [];
       const totalRequired = state?.requiredTotal || 0;
       const doneRequired = state?.requiredDone || 0;
       const progressPct = totalRequired > 0 ? Math.round((doneRequired / totalRequired) * 100) : 0;
@@ -1244,7 +1245,6 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ucp-summaryTop' },
               h('div', { className: 'ucp-h' }, T('requiredSummary', { done: doneRequired, total: totalRequired })),
               h('div', { className: 'ucp-summaryStats' },
-                state.requiredRedo > 0 ? h('span', { className: 'ucp-tag ucp-tagRedo' }, T('redoTag') + ' · ' + state.requiredRedo) : null,
                 h('span', { className: 'ucp-summaryPct' }, progressPct + '%'),
                 h('span', { className: 'ucp-muted' }, T('remaining', { count: pending.length })),
               ),
@@ -1311,9 +1311,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'ucp-muted ucp-small' }, T('autoResultsTitle')),
               autoResults.map((item, index) => h('div', { className: 'ucp-autoResult', key: item.taskId + '-' + (item.at || index) },
                 h('span', { className: 'ucp-autoResultName', title: autoResultHint(item) }, (item.unitLabel ? item.unitLabel + ' · ' : '') + item.name),
-                h('span', { className: 'ucp-tag' + (item.status === 'done' ? ' ucp-tagSuccess' : item.status === 'redo-needed' ? ' ucp-tagRedo' : item.status === 'manual-or-unsupported' ? '' : ' ucp-tagWarn') }, resultLabel(item.status)),
+                h('span', { className: 'ucp-tag' + (item.status === 'done' ? ' ucp-tagSuccess' : item.status === 'manual-or-unsupported' ? '' : ' ucp-tagWarn') }, resultLabel(item.status)),
                 item.progress && item.progress.score !== undefined && item.progress.score !== null
-                  ? h('span', { className: 'ucp-tag' + (item.status === 'redo-needed' || Number(item.progress.score) < 60 ? ' ucp-tagWarn' : ' ucp-tagSuccess'), title: item.progress.scoreText || '' }, T('scoreTag', { score: Math.round(Number(item.progress.score)) }))
+                  ? h('span', { className: 'ucp-tag' + (Number(item.progress.score) < 60 ? ' ucp-tagWarn' : ' ucp-tagSuccess'), title: item.progress.scoreText || '' }, T('scoreTag', { score: Math.round(Number(item.progress.score)) }))
                   : null,
               )),
             ) : null,
@@ -1455,10 +1455,6 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'ucp-taskMeta' },
                   task.unitLabel || task.unitTitle ? h('span', { className: 'ucp-tag ucp-tagUnit', title: task.unitTitle || task.unitLabel }, task.unitLabel || task.unitTitle) : null,
                   h('span', { className: 'ucp-tag ucp-tagKind' }, kindLabel(task.kind)),
-                  task.needsRedo ? h('span', { className: 'ucp-tag ucp-tagRedo' }, T('redoTag')) : null,
-                  task.needsRedo && task.score !== null && task.score !== undefined
-                    ? h('span', { className: 'ucp-tag ucp-tagWarn', title: T('redoTag') }, T('scoreTag', { score: Math.round(Number(task.score)) }))
-                    : null,
                   task.likelyManual ? h('span', { className: 'ucp-tag ucp-tagWarn' }, T('manualHint')) : null,
                 ),
               ),

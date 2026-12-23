@@ -20,6 +20,7 @@ import {
   traverseVocabulary,
   completeVocabPractice,
   humanPause,
+  shouldRedoTask,
   callPlayer,
 } from './player.mjs';
 import {
@@ -373,7 +374,8 @@ export class CompanionService {
     const tasks = this.active?.tasks || [];
     const required = tasks.filter((task) => task.required);
     const redo = required.filter((task) => task.needsRedo).length;
-    const done = required.filter((task) => task.complete && !task.needsRedo).length;
+    // pass/pass2=1 即平台已记录通过；低分仅作提示，不再把已通过任务挡在完成之外。
+    const done = required.filter((task) => task.complete).length;
     return {
       requiredTotal: required.length,
       requiredDone: done,
@@ -384,7 +386,9 @@ export class CompanionService {
 
   pendingRequired() {
     const tasks = this.active?.tasks || [];
-    return tasks.filter((task) => task.required && (!task.complete || task.needsRedo) && !this.autoSkipped.has(task.id));
+    // 已通过（pass/pass2=1）的任务不再重新作答：平台对重复提交会计 0 分，
+    // 反复重做既无意义也会反复触发“0 分需重做”的死循环。
+    return tasks.filter((task) => task.required && !task.complete && !this.autoSkipped.has(task.id));
   }
 
   publicAuto() {
@@ -734,17 +738,13 @@ export class CompanionService {
     }
     if (extra.scoreText) progress.scoreText = String(extra.scoreText);
     if (extra.submittedAtText) progress.submittedAtText = String(extra.submittedAtText);
-    if (task.kind === 'quiz' && task.complete && score !== null) task.needsRedo = score < 60;
+    if (task.kind === 'quiz' && task.complete && score !== null) task.needsRedo = shouldRedoTask(task);
     const counts = this.counts();
     if (task.complete) {
       this.log('progressRefreshed', { done: counts.requiredDone, total: counts.requiredTotal });
-      if (task.needsRedo) {
-        return {
-          status: 'redo-needed',
-          progress,
-          detail: { code: 'E_REDO_LOW_SCORE', message: `得分 ${score} 低于 60，已标记需重做` },
-        };
-      }
+      // 低分仅提示，不再返回 redo-needed：已通过任务重复作答会被平台计 0 分，
+      // 重新排队反而造成“0 分需重做 → 再次作答”的循环。
+      if (task.needsRedo) this.log('autoRedoNeeded', { name: task.name, score });
       if (counts.completion) this.markComplete();
       return { status: 'done', progress };
     }
@@ -835,10 +835,12 @@ export class CompanionService {
 
       // Re-check the single task before opening it: if it was completed elsewhere,
       // skip it instead of jumping to (and replaying) an already finished video.
+      // 已通过的任务（含低分）一律不再重新作答：平台对重复提交会计 0 分。
       try { await refreshTaskProgress(this.active, task); } catch {}
-      if (task.complete && !task.needsRedo) {
+      if (task.complete) {
         this.pushResult(task, 'done', { progress: { pass: task.pass, pass2: task.pass2, duration: task.duration, score: task.score } });
         this.log('autoTaskDone', { name: task.name });
+        if (task.needsRedo) this.log('autoRedoNeeded', { name: task.name, score: task.score ?? '' });
         continue;
       }
 
@@ -1055,10 +1057,6 @@ export class CompanionService {
       // Never stall the queue: mark this point as handled and move on, regardless of whether
       // the platform marked it complete or the step failed.
       this.autoSkipped.add(task.id);
-      if (outcome.status === 'redo-needed') {
-        this.log('autoRedoNeeded', { name: task.name, score: outcome.progress?.score ?? task.score ?? '' });
-        continue;
-      }
       if (outcome.status === 'verify-needed') {
         this.log('autoTaskVerifyNeeded', { name: task.name, status: outcome.status });
         continue;

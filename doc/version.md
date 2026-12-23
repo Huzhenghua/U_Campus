@@ -1,5 +1,51 @@
 # 版本迭代记录
 
+## 2.22.0 — 2026-12-23
+
+**主题**：修复“0 分需重做”误标与已通过任务被反复作答的死循环。
+
+### 问题
+
+- 实测平台数据（本课程 94 个必修练习中 90 个已完成）：pass/pass2=1 即平台已记录通过；对已通过任务的重复提交，平台会正常计 0 分；未计分题型（任务树 `scoreDetail` 全 0，如 discussion）的 0 分也不代表答错。
+- 旧逻辑把任何 `score_avg < 60`（含 0 分）都标为“需重做”，并把这些已通过任务重新排进自动学习队列：作答 → 平台计 0 分 → 仍低于 60 → 下一轮再次作答，形成重复作答死循环。
+
+### 修复
+
+- **重做判定规则重写**：新增 `shouldRedoTask(task)`（`lib/player.mjs`）——仅当任务参与计分（`scoreDetail` 含非零权重，`flattenTaskTree` 新增 `graded` 字段）、平台记录分数 **大于 0** 且低于 60 时才标记 `needsRedo`。0 分（重复提交正常计分 / 未计分题型）与无分数不再触发“需重做”。
+- **已通过任务不再重新作答**：
+  - `pendingRequired()` 只保留 `!task.complete` 的任务；
+  - `runAutoLoop` 打开任务前检查改为 `if (task.complete)` 直接记 done 并跳过（低分只追加 `autoRedoNeeded` 提示日志）；
+  - `verifyTaskOutcome` 不再返回 `redo-needed` 状态（移除 `E_REDO_LOW_SCORE`），已通过任务一律返回 done；
+  - 完成判定 `counts()` 不再把 `needsRedo` 挡在完成之外。
+- **面板同步**：待完成列表只显示未完成任务（移除 `|| task.needsRedo`）、移除“需重做 · N”摘要徽章与任务行低分标签、移除 `redo-needed` 结果标签；`log.autoRedoNeeded` 文案改为“平台已记录通过，不重复作答”。
+
+### 与 2.21.0 的对照
+
+| 项目 | 2.21.0 | 2.22.0 |
+|---|---|---|
+| 重做判定 | `score < 60` 即需重做（0 分也触发） | `graded && 0 < score < 60`；0 分/未计分题型不触发 |
+| 已通过任务队列 | `!complete \|\| needsRedo`，低分已通过任务每轮重新作答 | 仅 `!complete`，已通过任务永不重新作答 |
+| 处理结果状态 | 低分返回 `redo-needed`（E_REDO_LOW_SCORE） | 已通过一律 `done`，低分仅日志提示 |
+| 完成判定 | 全部完成且无“需重做”项 | 全部必修 pass/pass2=1 |
+| 面板 | 待办含低分已通过任务 + 需重做徽章 | 待办仅未完成任务，无重做徽章 |
+| 测试 | 32 项 | 33 项（新增 `shouldRedoTask` 规则与“已通过不重复作答”断言） |
+| 构建产物 | `dist/unipus-study-companion-2.21.0.zip` | `dist/unipus-study-companion-2.22.0.zip` |
+
+### 文件变更
+
+- 改写：`lib/player.mjs`（`shouldRedoTask`、`flattenTaskTree` 增加 `graded`、两处 `needsRedo` 计算改用新规则）
+- 改写：`lib/companion.js`（导入 `shouldRedoTask`；`pendingRequired`/`counts`/`runAutoLoop`/`verifyTaskOutcome` 移除重做排队与 `redo-needed` 状态）
+- 改写：`client.js`（待办过滤、移除重做徽章/标签、文案调整）
+- 更新：`tests/unit.mjs`、插件与根目录 `README.md`、`package.json`（2.22.0）
+- 记录：`doc/version.md`、`doc/mistake.md`（#12）
+
+### 测试结果
+
+- `node --check`（`lib/player.mjs`、`lib/companion.js`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（33 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（270 键中英文一致）
+- 规则验证：`shouldRedoTask` 对 0 分（重复提交正常计分）、`scoreDetail` 全 0（未计分）、无分数、非必修均返回 false；59.5 分且 `graded` 返回 true；任务树 `scoreDetail:[0]` 节点 `graded=false`。
+
 ## 2.21.0 — 2026-12-23
 
 **主题**：新增插件版本自动检测与一键更新提示；按“拟人节奏、降低风控”调整点击/填写、视频快进、自动提交与词汇学练。

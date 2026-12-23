@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { flattenTaskTree, playerUrlFor, classifySnapshot, publicQuizSnapshot, pickRandomHoursTask, decryptUnipusPayload, parseUnipusJson, buildVocabPracticePayload } from '../lib/player.mjs';
+import { flattenTaskTree, playerUrlFor, classifySnapshot, publicQuizSnapshot, pickRandomHoursTask, shouldRedoTask, decryptUnipusPayload, parseUnipusJson, buildVocabPracticePayload } from '../lib/player.mjs';
 import { normalizeCourses } from '../lib/app.mjs';
 import { buildSolverMessages, parseSolverResponse } from '../lib/ai.mjs';
 import { createQuizTool, formatQuizPrompt, QUIZ_TOOL_NAME } from '../lib/dsh-tool.mjs';
@@ -136,7 +136,8 @@ test('required vocabulary-learn-practice modules are included and build mobile s
   const tree = { units: [
     { url: 'u1', name: 'A new journey in life', children: [
       { url: 's1', name: 'Reading', children: [
-        { url: 'normal', name: 'Task 1', base: 'fillblank-scoop', tab_type: 'task', children: [] },
+        { url: 'normal', name: 'Task 1', base: 'fillblank-scoop', tab_type: 'task', scoreDetail: [1], children: [] },
+        { url: 'disc', name: 'Task 2', base: 'discussion', tab_type: 'discussion', scoreDetail: [0], children: [] },
       ] },
       { url: 's2', name: '词汇学练', children: [
         { url: 'vocab', name: 'iExplore 1-3', base: 'vocabulary-learn-practice', tab_type: 'task', children: [] },
@@ -145,14 +146,21 @@ test('required vocabulary-learn-practice modules are included and build mobile s
   ] };
   const progress = { u1: { leafs: {
     normal: { state: { pass: 1, pass2: 1 }, strategies: { required: true } },
+    disc: { state: { pass: 1, pass2: 1 }, strategies: { required: true } },
     vocab: { state: { pass: 0, pass2: 0 }, strategies: { required: true } },
   } } };
   const inventory = flattenTaskTree(tree, progress);
-  assert.deepEqual(inventory.tasks.map((task) => task.id), ['normal', 'vocab']);
+  assert.deepEqual(inventory.tasks.map((task) => task.id), ['normal', 'disc', 'vocab']);
   assert.deepEqual(inventory.missing, []);
   assert.equal(inventory.tasks.every((task) => task.required === true), true);
-  assert.equal(inventory.tasks[1].kind, 'vocab-practice');
-  assert.equal(inventory.tasks[1].likelyManual, false, 'vocabulary practice is auto-completable through the mobile API');
+  assert.equal(inventory.tasks[1].kind, 'other');
+  assert.equal(inventory.tasks[1].likelyManual, true, 'discussion tasks stay manual');
+  assert.equal(inventory.tasks[2].kind, 'vocab-practice');
+  assert.equal(inventory.tasks[2].likelyManual, false, 'vocabulary practice is auto-completable through the mobile API');
+  assert.equal(inventory.tasks[0].graded, true, 'scoreDetail with non-zero weight marks the task graded');
+  assert.equal(inventory.tasks[1].graded, false, 'scoreDetail all-zero tasks are ungraded');
+  assert.equal(inventory.tasks[2].graded, true, 'missing scoreDetail defaults to graded');
+  assert.equal(shouldRedoTask({ ...inventory.tasks[1], score: 0 }), false, 'ungraded tasks must never be flagged for redo');
 
   const key = '20261222';
   const plain = JSON.stringify({ hello: 'world' });
@@ -464,7 +472,7 @@ test('submitted exercise score is extracted from the page and surfaced in result
 test('panel only lists unfinished required tasks and hides completed items', () => {
   const here = new URL('.', import.meta.url);
   const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');
-  assert.ok(client.includes('task.required && (!isTaskComplete(task) || task.needsRedo)'), 'pending list must filter required unfinished tasks and include low-score redo tasks');
+  assert.ok(client.includes('task.required && !isTaskComplete(task)'), 'pending list must filter required unfinished tasks only');
   assert.ok(client.includes('task.complete === true || Number(task.pass || 0) > 0 || Number(task.pass2 || 0) > 0'), 'completion must fall back to pass/pass2');
   assert.equal(client.includes('ucp-doneScroll'), false, 'completed items must not be rendered in the panel');
   assert.equal(client.includes("key: 'completed'"), false, 'completed section must be removed');
@@ -551,7 +559,19 @@ test('host bridge avoids bare @deepseek-ai imports so local plugin loading stays
   assert.ok(index.includes('createQuizTool'));
 });
 
-test('required quizzes scoring below 60 are flagged for redo each auto round', () => {
+test('redo flag only applies to graded non-zero scores below the threshold', () => {
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: 59.5 }), true);
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: 60 }), false);
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: 100 }), false);
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: 0 }), false, 'resubmission 0 分属平台正常计分，不得标记需重做');
+  assert.equal(shouldRedoTask({ required: true, graded: false, score: 30 }), false, '未计分题型（scoreDetail 全 0）不得标记需重做');
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: null }), false);
+  assert.equal(shouldRedoTask({ required: true, graded: true, score: undefined }), false);
+  assert.equal(shouldRedoTask({ required: false, graded: true, score: 10 }), false);
+  assert.equal(shouldRedoTask(null), false);
+});
+
+test('completed tasks are never re-answered and low scores are informational only', () => {
   const here = new URL('.', import.meta.url);
   const player = fs.readFileSync(fileURLToPath(new URL('../lib/player.mjs', here)), 'utf8');
   for (const token of [
@@ -559,27 +579,33 @@ test('required quizzes scoring below 60 are flagged for redo each auto round', (
     'export async function fetchModuleScores',
     'user_module',
     'score_avg',
-    'task.needsRedo = Boolean(task.required && task.score !== null && task.score < REDO_SCORE_THRESHOLD)',
+    'export function shouldRedoTask(task)',
+    'score > 0 && score < REDO_SCORE_THRESHOLD',
+    'task.needsRedo = shouldRedoTask(task)',
+    'const graded = scoreDetail ? scoreDetail.some((value) => Number(value) > 0) : true',
     'refreshScores',
   ]) {
-    assert.ok(player.includes(token), 'player must detect low-score required quizzes: ' + token);
+    assert.ok(player.includes(token), 'player must detect low-score required quizzes without flagging normal 0 scores: ' + token);
   }
   const companion = fs.readFileSync(fileURLToPath(new URL('../lib/companion.js', here)), 'utf8');
   for (const token of [
     'needsRedo: Boolean(task.needsRedo)',
-    'requiredRedo',
-    'task.required && (!task.complete || task.needsRedo)',
-    "status: 'redo-needed'",
-    'E_REDO_LOW_SCORE',
     "this.log('autoRedoNeeded'",
-    'if (task.complete && !task.needsRedo) {',
+    'task.needsRedo = shouldRedoTask(task)',
+    'task.required && !task.complete && !this.autoSkipped.has(task.id)',
+    'const done = required.filter((task) => task.complete).length',
+    'if (task.complete) {',
   ]) {
-    assert.ok(companion.includes(token), 'companion must enqueue and track low-score redo tasks: ' + token);
+    assert.ok(companion.includes(token), 'companion must never re-answer passed tasks and keep low scores informational: ' + token);
   }
+  assert.equal(companion.includes("status: 'redo-needed'"), false, 'redo-needed status must be removed');
+  assert.equal(companion.includes('E_REDO_LOW_SCORE'), false, 'redo low-score error must be removed');
   const client = fs.readFileSync(fileURLToPath(new URL('../client.js', here)), 'utf8');
-  for (const token of ['redoTag', 'ucp-tagRedo', 'requiredRedo', 'log.autoRedoNeeded', 'task.required && (!isTaskComplete(task) || task.needsRedo)']) {
-    assert.ok(client.includes(token), 'panel must label low-score redo tasks: ' + token);
-  }
+  assert.ok(client.includes('log.autoRedoNeeded'), 'panel must translate the low-score notice');
+  assert.ok(client.includes('task.required && !isTaskComplete(task)'), 'pending list must only contain unfinished tasks');
+  assert.equal(client.includes('!isTaskComplete(task) || task.needsRedo'), false, 'completed tasks must not re-enter the pending list');
+  assert.equal(client.includes("status === 'redo-needed'"), false, 'redo-needed result label must be removed');
+  assert.equal(client.includes('state.requiredRedo > 0'), false, 'redo summary chip must be removed');
 });
 
 test('brush-hours mode opens a random required page and keeps activity alive', () => {
