@@ -1,5 +1,28 @@
 # 版本迭代记录
 
+## 2.25.0 — 2026-12-23
+
+**主题**：修复段落匹配题（下拉选择）选项较多时点不中的问题。
+
+### 问题
+
+- 段落匹配题（“identify the paragraph from which …”）是下拉选择题。当文章段落多、选项较多时（例如 `Pursue your dream > iExplore 1 > Understanding the text > Task 3` 有 Para. 1–Para. 12 共 12 个选项），下拉菜单有最大高度（约 250px）并在菜单内部滚动，**靠后的选项（Para. 11 / Para. 12）被裁剪在菜单可视区之外**。
+- `dropdownOptionTarget` 只用 `isVis` 判断选项“可见”（只看宽高 / display / visibility / opacity，**不看是否被裁剪**），直接返回被裁剪选项 rect 的中心坐标；点击落在菜单之外（或视口之外）→ `E_CLICK_VIEWPORT：点击目标不在视口内` → `提交答案失败：点击目标不在视口内。`，该题被记错并跳过。
+- 12-22 的自动学习记录里：`Culture counts iExplore 1 Task 3`（7 选项）、`Pursue your dream iExplore 1 / iExplore 2 Task 3`（12 选项）、`For a better planet iExplore 1 / iExplore 2 Task 2` 等段落题都因此失败；7 个选项以内的短下拉正常。
+
+### 修复
+
+- `lib/pages/player.js`（page lib 版本 14 → 15）：`dropdownOptionTarget` 找到目标选项后先
+  `el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })` 把它滚进菜单可视区，再 `elInfo(el)` 取 rect 中心坐标。
+- `tests/unit.mjs`：version 断言 15，并加入 scrollIntoView token 断言。
+
+### 验证
+
+- 修复前（2.24.0，`Pursue your dream iExplore1 Task 3`，12 选项，答案 F,L,D,A,K,C,I）：`applyAnswers` 在 Para. 12 / Para. 11 选中失败，复现 `E_CLICK_VIEWPORT`。
+- 修复后同一题：7/7 全 selected（含 Para. 12 → L、Para. 11 → K），`submitCurrent` 提交成功，**100 分**（12-23 09:52:54）。
+- 7 选项题（`Culture counts iExplore1 Task 3`）在 2.24 与 2.25 下 `applyAnswers` + `submitCurrent` 均成功 100 分。
+- `node tests/unit.mjs`：35 passed / 0 failed；`node tests/client-contract.mjs`：通过（279 键一致）。
+
 ## 2.24.0 — 2026-12-23
 
 **主题**：真正的自动更新——修复下载/检查不稳定导致的频繁失败，把“点击更新”升级为 下载→校验→解压→备份→原地替换→HMR 热重载（无需手动装 zip / 重启）。

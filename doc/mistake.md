@@ -147,3 +147,11 @@
   3. 面板“点击更新”改调 `update/install`（自动更新），新增 `installing` 状态与对应文案。
   4. 更新检查重试 + github releases/latest 页面回退（解析 302 后的 tag）。
   5. 测试 34 项通过；真实 2.23.0 zip 解压/定位/下载验证通过。
+## #15 段落匹配题选项较多时下拉菜单被裁剪，点击落到菜单外 → E_CLICK_VIEWPORT
+
+- **现象**：段落匹配题（下拉选择）经常 `提交答案失败：点击目标不在视口内。`，任务被跳过（12-22 日志中多次出现，均为 paragraph-match）。
+- **原因**：下拉菜单最大高度约 250px，内部可滚动。选项较多（如 12 个 Para.）时，靠后的选项（Para. 11/12）在 DOM 中存在但被裁剪在菜单可视区之外；`isVis` 只看宽高 / display，不判断裁剪 / 视口，`dropdownOptionTarget` 直接返回它的 rect 中心 → 点击落在菜单外或被点位置在视口外 → trustedClick 抛 E_CLICK_VIEWPORT。
+- **解决**（2.25.0）：
+  1. `lib/pages/player.js` 的 `dropdownOptionTarget` 找到目标 li 后先 `scrollIntoView({ block:'nearest', inline:'nearest', behavior:'instant' })`，再取坐标（page lib 14 → 15）。
+  2. 实测 12 选项题（Unit 5 iExplore1 Task 3）：修复后 7 个选项全 selected 并提交 100 分；7 选项题正常。
+  3. 测试 35 项通过，新增 scrollIntoView token 断言。
