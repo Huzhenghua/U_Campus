@@ -16,6 +16,7 @@
 | 8 | 2026-12-23 | `lib/player.mjs` | 批量取分接口全部返回 null（instance 编码错误） | 已解决 |
 | 9 | 2026-12-23 | `lib/quiz-types.mjs` | 普通填空题被误判为摘要/句子填空 | 已解决 |
 | 10 | 2026-12-23 | `lib/player.mjs` | 词汇学练提交返回“题目数量不匹配”/`index out of range` | 已解决 |
+| 11 | 2026-12-23 | `lib/companion.js` | 重复导入 `path` 导致 SyntaxError | 已解决 |
 
 ## #1 测试用例对象字面量键未加引号导致 SyntaxError
 
@@ -101,3 +102,9 @@
   1. 平台 `submit` 逻辑对 `isStudyQuestion` 为 true 的题目（`category=0` 的 Study 学习卡片）不会把其 `isCompleted`、`thirdPartyJudges` 加入提交数组，但 `quesDatas` 仍会包含该卡片；第一次把 11 项全部塞进 `isCompleted/thirdPartyJudges`，触发数量不匹配。
   2. 只提交 10 道练习时 `quesDatas` 缺少学习卡片，服务端按内容题目顺序读取第 11 项时越界。
 - **解决**：`buildVocabPracticePayload` 构造 `quesDatas` 时包含全部题目（`instanceId` 使用内容项 `id`），而 `isCompleted`/`thirdPartyJudges` 仅包含 `category!==0` 且非 Discussion/RichTextRead 的题目；`submitType` 按平台规则在存在非 Study 题时为 1、全 Study 时为 2。修正后 `7fa174b850054bd` 提交返回 `code:0`、`score_avg:100`、`state:1`，进度变为 `pass=1/pass2=1`。同时记录：未开始过的模块 `GET /api/mobile/user_module/{courseId}/{groupId}` 返回 `data not exist` 属正常现象，进度应读取 `/progress/v2`；解析解密内容时需把 16 位以上数字 id 保留为字符串，避免 JS 精度丢失。
+
+## #11 重复导入 `path` 导致 SyntaxError
+
+- **现象**：为版本更新功能在 `lib/companion.js` 顶部添加 `node:fs` 导入时，同时写入了 `import path from 'node:path'`，执行 `node --check lib/companion.js` 报 `SyntaxError: Identifier 'path' has already been declared`。
+- **原因**：`lib/companion.js` 原文件第 1 行已存在 `import path from 'node:path'`，新增导入造成重复声明。
+- **解决**：删除新增的重复 `path` 导入，仅保留原有 `path` 与新增的 `fs`；重新执行 `node --check` 与全部离线测试通过（32 项单元测试、270 键文案一致）。

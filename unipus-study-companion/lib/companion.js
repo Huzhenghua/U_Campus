@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { configureHome, findEdge, openTab, browserStatus, closeBrowser } from './browser.mjs';
 import { checkAppSession, fetchCourses, isBrowserRunning } from './app.mjs';
@@ -18,8 +19,19 @@ import {
   hoursActivityPulse,
   traverseVocabulary,
   completeVocabPractice,
+  humanPause,
   callPlayer,
 } from './player.mjs';
+import {
+  RELEASES_PAGE,
+  UPDATE_CHECK_TTL_MS,
+  compareVersions,
+  downloadReleaseZip,
+  fetchLatestRelease,
+  openExternalUrl,
+  readCurrentVersion,
+  revealFileInFolder,
+} from './update.mjs';
 import { aiConfig, aiConfigured, publicAiConfig, solveWithAI } from './ai.mjs';
 import { sttConfig, sttConfigured, publicSttConfig, transcribeUrl } from './stt.mjs';
 import { SHUTDOWN_DELAY_SECONDS, scheduleSystemShutdown, cancelSystemShutdown } from './power.mjs';
@@ -28,8 +40,8 @@ import { formatQuizPrompt } from './dsh-tool.mjs';
 
 const ROUTE_PREFIX = '/plugins/unipus-study-companion/api';
 const APP_HOME = 'https://uai.unipus.cn/app/home';
-const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel']);
-const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close']);
+const ACTIONS_ALLOWED_DURING_AUTO = new Set(['auto/stop', 'media', 'hours/shutdown/cancel', 'update/check', 'update/open', 'update/dismiss']);
+const ACTIONS_ALLOWED_DURING_HOURS = new Set(['hours/stop', 'hours/shutdown/cancel', 'media', 'refresh', 'browser/close', 'update/check', 'update/open', 'update/dismiss']);
 
 function formatSpan(totalSeconds) {
   const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -183,6 +195,99 @@ export class CompanionService {
     this.dshSessionId = null; // conversation that started auto study; bound from the panel's sessionId
     this.quizBusy = false;
     this.dshWaitTimer = null;
+    this.update = {
+      current: readCurrentVersion(),
+      latest: null,
+      available: false,
+      url: RELEASES_PAGE,
+      downloadUrl: '',
+      zipName: '',
+      notes: '',
+      publishedAt: null,
+      checkedAt: 0,
+      checking: false,
+      error: null,
+      dismissedVersion: '',
+      loggedVersion: '',
+    };
+    this.maybeCheckUpdate().catch(() => {});
+  }
+
+  publicUpdate() {
+    const u = this.update;
+    return {
+      current: u.current,
+      latest: u.latest,
+      available: Boolean(u.available),
+      url: u.url,
+      downloadUrl: u.downloadUrl,
+      zipName: u.zipName,
+      checkedAt: u.checkedAt,
+      checking: Boolean(u.checking),
+      dismissed: Boolean(u.dismissedVersion && u.dismissedVersion === u.latest),
+      error: u.error || null,
+    };
+  }
+
+  maybeCheckUpdate(force = false) {
+    if (process.env.DSH_UNIPUS_DISABLE_UPDATE_CHECK === '1') {
+      if (!this.update.checkedAt) this.update = { ...this.update, checkedAt: Date.now(), available: false, error: null };
+      return Promise.resolve(this.update);
+    }
+    if (this.update.checking) return this.updateCheckPromise || Promise.resolve(this.update);
+    const now = Date.now();
+    if (!force && this.update.checkedAt && now - this.update.checkedAt < UPDATE_CHECK_TTL_MS) return Promise.resolve(this.update);
+    this.update.checking = true;
+    const run = (async () => {
+      try {
+        const release = await fetchLatestRelease({ current: this.update.current });
+        const available = compareVersions(release.latest, this.update.current) > 0;
+        this.update = {
+          ...this.update,
+          ...release,
+          current: this.update.current,
+          available,
+          checkedAt: Date.now(),
+          checking: false,
+          error: null,
+        };
+        if (available && this.update.loggedVersion !== release.latest) {
+          this.update.loggedVersion = release.latest;
+          this.log('updateAvailable', { latest: release.latest, current: this.update.current });
+        }
+      } catch (error) {
+        this.update = { ...this.update, checkedAt: Date.now(), checking: false, error: String(error?.message || error) };
+      }
+      return this.update;
+    })();
+    this.updateCheckPromise = run;
+    return run;
+  }
+
+  async openUpdate() {
+    if (!this.update.available) await this.maybeCheckUpdate(true);
+    if (!this.update.available) throw new CompanionError('E_UPDATE_NONE', '当前已是最新版本。');
+    const zipName = this.update.zipName || `unipus-study-companion-${this.update.latest}.zip`;
+    const targetPath = path.join(this.dataDir, 'updates', zipName);
+    try {
+      if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size === 0) {
+        await downloadReleaseZip(this.update.downloadUrl, targetPath);
+      }
+      const revealed = revealFileInFolder(targetPath);
+      this.log('updateDownloaded', { version: this.update.latest, path: targetPath });
+      return { downloaded: true, path: targetPath, revealed, url: this.update.url, latest: this.update.latest };
+    } catch (error) {
+      const opened = openExternalUrl(this.update.url || this.update.downloadUrl);
+      if (opened) {
+        this.log('updateOpened', { version: this.update.latest });
+        return { opened: true, url: this.update.url, latest: this.update.latest };
+      }
+      throw new CompanionError('E_UPDATE_DOWNLOAD', '下载更新失败：' + (error?.message || error));
+    }
+  }
+
+  dismissUpdate() {
+    this.update.dismissedVersion = this.update.latest || '';
   }
 
   clearDshWaitTimer() {
@@ -371,6 +476,7 @@ export class CompanionService {
       completedAt: this.completedAt,
       auto: this.publicAuto(),
       hours: this.publicHours(),
+      update: this.publicUpdate(),
       ai: publicAiConfig(this.dataDir),
       stt: publicSttConfig(this.dataDir),
       dsh: {
@@ -743,14 +849,27 @@ export class CompanionService {
         this.log('autoVocabPractice', { name: task.name });
         let outcome;
         try {
-          const result = await completeVocabPractice(this.active, task);
-          outcome = await this.verifyTaskOutcome(task, { score: result.score });
+          const result = await completeVocabPractice(this.active, task, { shouldStop: () => auto.stopRequested });
+          if (result?.stopped) outcome = { status: 'stopped' };
+          else outcome = await this.verifyTaskOutcome(task, { score: result.score });
         } catch (error) {
           outcome = { status: 'error', detail: normalizeError(error) };
         }
         this.pushResult(task, outcome.status, { detail: outcome.detail ?? null, progress: outcome.progress ?? null, kind: task.kind });
+        if (outcome.status === 'stopped') {
+          auto.phase = 'stopped';
+          auto.running = false;
+          auto.endedAt = new Date().toISOString();
+          auto.taskId = null;
+          auto.taskName = null;
+          auto.kind = null;
+          auto.detail = null;
+          this.log('autoStopped');
+          return;
+        }
         if (outcome.status === 'done') {
           this.log('autoTaskDone', { name: task.name });
+          await humanPause(2000, 2500);
           continue;
         }
         this.autoSkipped.add(task.id);
@@ -1444,6 +1563,9 @@ export class CompanionService {
         case 'hours/shutdown/cancel': this.cancelShutdown(); break;
         case 'quiz/answer': await this.answerQuiz(payload); break;
         case 'browser/close': await this.closeManagedBrowser(); break;
+        case 'update/check': await this.maybeCheckUpdate(true); break;
+        case 'update/open': await this.openUpdate(); break;
+        case 'update/dismiss': this.dismissUpdate(); break;
         default: throw new CompanionError('E_UNKNOWN_ACTION', '未知操作。');
       }
     } catch (error) {
@@ -1479,6 +1601,7 @@ export class CompanionService {
           const running = await isBrowserRunning().catch(() => false);
           this.browserRunning = running;
         }
+        this.maybeCheckUpdate().catch(() => {});
         sendJson(res, 200, { ok: true, state: this.view() });
         return;
       }

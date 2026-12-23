@@ -14,6 +14,23 @@ import { CompanionError, numberOr } from './util.mjs';
 const UCONTENT = 'https://ucontent.unipus.cn';
 const PLAYER_LIB = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'pages', 'player.js'), 'utf8');
 
+function humanPacingEnabled() {
+  return process.env.DSH_UNIPUS_FAST !== '1' && process.env.UCAMPUS_FAST !== '1';
+}
+
+/**
+ * Human-like pacing: every click/fill waits at least `minMs` (default 1.5s) plus a random
+ * jitter so automated interactions do not look like an instant script.
+ */
+export async function humanPause(minMs = 1500, jitterMs = 1500) {
+  if (!humanPacingEnabled()) return 0;
+  const base = Math.max(0, Number(minMs) || 0);
+  const jitter = Math.max(0, Number(jitterMs) || 0);
+  const wait = base + Math.random() * jitter;
+  await sleep(wait);
+  return wait;
+}
+
 export function playerUrlFor(tutorial, lastPath = '') {
   const offering = tutorial.offering;
   const query = new URLSearchParams();
@@ -286,7 +303,7 @@ export function buildVocabPracticePayload(contentItems, answerItems, { courseId,
 }
 
 /** Complete one required 词汇学练 leaf through the mobile content/answer/submit endpoints. */
-export async function completeVocabPractice(active, task) {
+export async function completeVocabPractice(active, task, { shouldStop = () => false } = {}) {
   const tab = await getTab('P');
   if (!tab) throw new CompanionError('E_PLAYER_TAB_MISSING', '学习窗口未打开，请重新选择课程。');
   const instance = active?.tutorial?.instanceId;
@@ -299,6 +316,17 @@ export async function completeVocabPractice(active, task) {
   try {
     cdp = await connectCDP(tab.wsUrl, 'tab P');
     const headers = progressHeaders(active);
+    const waitHuman = async (minMs, jitterMs = 0) => {
+      if (shouldStop()) return false;
+      if (!humanPacingEnabled()) return true;
+      const total = Math.max(0, Number(minMs) || 0) + Math.random() * Math.max(0, Number(jitterMs) || 0);
+      const end = Date.now() + total;
+      while (Date.now() < end) {
+        if (shouldStop()) return false;
+        await sleep(Math.min(500, Math.max(40, end - Date.now())));
+      }
+      return !shouldStop();
+    };
     let courseVersion = numberOr(active.courseVersion, 0);
     if (!courseVersion) {
       const treeResponse = await pageFetch(cdp, `${UCONTENT}/course/api/course/${instance}/default`, { headers });
@@ -310,11 +338,30 @@ export async function completeVocabPractice(active, task) {
       throw new CompanionError('E_VOCAB_PRACTICE_CONTENT', '获取词汇学练内容失败。', '', { status: contentRes.status, code: contentRes.json?.code });
     }
     const contentItems = parseUnipusJson(decryptUnipusPayload(contentRes.json.content, contentRes.json.k));
+    // Simulate the learn phase: read the vocabulary card words at a human pace.
+    let wordCount = 0;
+    for (const item of contentItems) {
+      let content = item?.content;
+      try { content = typeof content === 'string' ? JSON.parse(content) : content; } catch { content = null; }
+      if (/^vocabulary$/i.test(String(content?.type || content?.replyType || ''))) {
+        wordCount = Array.isArray(content?.contents) ? content.contents.length : 0;
+        break;
+      }
+    }
+    const learnMs = wordCount > 0
+      ? Math.min(25000, Math.max(4000, wordCount * (900 + Math.random() * 800)))
+      : 4000 + Math.random() * 3000;
+    if (!(await waitHuman(learnMs, 0))) return { ok: false, stopped: true };
     const answerRes = await pageFetch(cdp, `${UCONTENT}/course/api/v3/answer/${instance}/${groupId}/default`, { headers });
     if (answerRes.status !== 200 || answerRes.json?.code !== 0) {
       throw new CompanionError('E_VOCAB_PRACTICE_ANSWER', '获取词汇学练答案失败。', '', { status: answerRes.status, code: answerRes.json?.code });
     }
     const answerItems = parseUnipusJson(decryptUnipusPayload(answerRes.json.data ?? answerRes.json.content, answerRes.json.k));
+    // Simulate answering each practice question with per-question think time before submitting.
+    const scoredCount = Math.max(1, contentItems.length - 1);
+    const answerMs = Math.min(90000, Math.max(6000, scoredCount * (1500 + Math.random() * 2200)));
+    if (!(await waitHuman(answerMs, 0))) return { ok: false, stopped: true };
+    if (!(await waitHuman(1500, 1800))) return { ok: false, stopped: true };
     const body = buildVocabPracticePayload(contentItems, answerItems, { courseId: instance, groupId, openId, courseVersion });
     const submitRes = await pageFetch(cdp, `${UCONTENT}/course/api/v3/newExploration/submit`, {
       method: 'POST',
@@ -326,6 +373,7 @@ export async function completeVocabPractice(active, task) {
       throw new CompanionError('E_VOCAB_PRACTICE_SUBMIT', '词汇学练提交失败。', '', { status: submitRes.status, code: submitRes.json?.code, message: submitRes.json?.message });
     }
     const submitState = submitRes.json?.data?.state || {};
+    await waitHuman(1200, 1800);
     const progressRes = await pageFetch(cdp, `${UCONTENT}/api/mobile/user_module/${instance}/${groupId}/progress/v2`, { headers });
     const progressState = progressRes.json?.data?.state || {};
     const passed = Number(progressState.state || submitState.state || 0) === 1
@@ -543,6 +591,7 @@ export async function trustedClick(cdp, x, y, { human = false } = {}) {
     if (x < 1 || y < 1 || x > vp.w - 1 || y > vp.h - 1) {
       throw new CompanionError('E_CLICK_VIEWPORT', '点击目标不在视口内。', '', { x, y, vp });
     }
+    await humanPause(1500, 1500);
     return await humanClick(cdp, { x, y });
   }
   for (const [type, button, buttons] of [['mouseMoved', 'none', 0], ['mousePressed', 'left', 1], ['mouseReleased', 'left', 0]]) {
@@ -562,8 +611,8 @@ export async function dismissNotice(cdp, { max = 4 } = {}) {
   for (let i = 0; i < max; i++) {
     const target = await callPlayer(cdp, 'noticeTarget');
     if (!target) return { dismissed: true, attempts: i };
-    await trustedClick(cdp, target.x, target.y, { human: false });
-    await sleep(900);
+    await trustedClick(cdp, target.x, target.y, { human: true });
+    await sleep(700 + Math.random() * 500);
     const snap = await callPlayer(cdp, 'snapshot', [], { timeoutMs: 20000 }).catch(() => null);
     if (snap && !snap.noticeVisible) return { dismissed: true, attempts: i + 1 };
   }
@@ -760,6 +809,7 @@ export async function applyAnswers(cdp, snap, answers) {
   if (!map || typeof map !== 'object' || Array.isArray(map)) {
     throw new CompanionError('E_ANSWER_SHAPE', '答案格式应为 { "choice-1":"C", "blank-1":"答案" }。');
   }
+  await humanPause(2000, 3000);
   const choiceGroups = (snap.choices || []).filter((g) => g.kind !== 'dropdown');
   const dropdownGroups = (snap.choices || []).filter((g) => g.kind === 'dropdown');
   for (const g of choiceGroups) {
@@ -781,7 +831,7 @@ export async function applyAnswers(cdp, snap, answers) {
       }
       await trustedClick(cdp, target.x, target.y, { human: true });
       clicks.push(key);
-      await sleep(220);
+      await sleep(320 + Math.random() * 380);
     }
     const after = await callPlayer(cdp, 'choiceState', [g.id]);
     const selected = (after || []).filter((x) => x.selectedHint).map((x) => x.key);
@@ -818,7 +868,7 @@ export async function applyAnswers(cdp, snap, answers) {
       const trigger = await callPlayer(cdp, 'dropdownTriggerTarget', [wrapperIndex]);
       if (!trigger || trigger.error) { lastError = trigger?.error || 'dropdown trigger missing'; break; }
       await trustedClick(cdp, trigger.x, trigger.y, { human: true });
-      await sleep(500);
+      await sleep(520 + Math.random() * 480);
       const target = await callPlayer(cdp, 'dropdownOptionTarget', [wrapperIndex, key]);
       if (!target || target.error) {
         lastError = target?.error || 'dropdown option missing';
@@ -829,7 +879,7 @@ export async function applyAnswers(cdp, snap, answers) {
       }
       await trustedClick(cdp, target.x, target.y, { human: true });
       clicks.push(key);
-      await sleep(400);
+      await sleep(420 + Math.random() * 420);
       finalState = await callPlayer(cdp, 'dropdownState', [wrapperIndex]);
       if (matches(finalState)) { done = true; lastError = ''; }
       else lastError = 'selection did not stick';
@@ -840,9 +890,10 @@ export async function applyAnswers(cdp, snap, answers) {
   for (const b of snap.blanks || []) {
     if (!(b.id in map)) continue;
     const value = Array.isArray(map[b.id]) ? map[b.id].join(' ') : String(map[b.id] ?? '');
+    await humanPause(1500, 1500);
     const result = await callPlayer(cdp, 'fillBlank', [b.id, value]);
     results.push({ id: b.id, ok: Boolean(result?.ok), value: result?.value, tag: result?.tag, error: result?.error });
-    await sleep(60);
+    await sleep(240 + Math.random() * 320);
   }
   if (snap.sequence?.words?.length && snap.sequence?.definitions?.length) {
     const sequenceResults = await applySequenceAnswers(cdp, snap.sequence, map);
@@ -902,12 +953,13 @@ async function applySequenceAnswers(cdp, sequence, map) {
     const want = desired[targetIndex];
     if (order[targetIndex] === want) continue;
     for (let attempt = 0; attempt < 3 && order[targetIndex] !== want; attempt++) {
+      await humanPause(1500, 1500);
       // react-sortable-hoc 列表对可信鼠标拖拽不敏感：优先调用 React fiber 上的 onSortEnd。
       const fromIndex = order.indexOf(want);
       if (fromIndex >= 0) {
         const fiberMove = await callPlayer(cdp, 'sequenceSortMove', [fromIndex, targetIndex]).catch(() => null);
         if (fiberMove?.ok) {
-          await sleep(480);
+          await sleep(520 + Math.random() * 420);
           const afterFiber = await callPlayer(cdp, 'sequenceState').catch(() => null);
           if (afterFiber && Array.isArray(afterFiber.order)) order = afterFiber.order.slice();
           moved += 1;
@@ -921,7 +973,7 @@ async function applySequenceAnswers(cdp, sequence, map) {
         return results;
       }
       await dragBetween(cdp, rects.from, rects.to);
-      await sleep(480);
+      await sleep(520 + Math.random() * 420);
       const after = await callPlayer(cdp, 'sequenceState').catch(() => null);
       if (after && Array.isArray(after.order)) order = after.order.slice();
       moved += 1;
@@ -949,6 +1001,22 @@ export async function clickByText(cdp, pattern, { human = false, withinDialog = 
   return { ...target, ...out };
 }
 
+async function humanReviewPause(cdp) {
+  if (!humanPacingEnabled()) return;
+  await humanPause(1800, 2600);
+  try {
+    const vp = await evaluate(cdp, '({w: Math.max(320, innerWidth || 1280), h: Math.max(240, innerHeight || 720)})', { timeoutMs: 5000 });
+    const w = Number(vp?.w) || 1280;
+    const h = Number(vp?.h) || 720;
+    const x = Math.round(w * (0.25 + Math.random() * 0.5));
+    const y = Math.round(h * (0.25 + Math.random() * 0.5));
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, pointerType: 'mouse' }, 8000).catch(() => {});
+    await sleep(140 + Math.random() * 220);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: Math.random() < 0.5 ? -42 : 42, pointerType: 'mouse' }, 8000).catch(() => {});
+  } catch {}
+  await sleep(180 + Math.random() * 320);
+}
+
 export async function submitCurrent(cdp, { confirm = true, waitMs = 6000, human = true } = {}) {
   let snap = await snapshotCurrent(cdp);
   if (snap.noticeVisible) {
@@ -956,24 +1024,26 @@ export async function submitCurrent(cdp, { confirm = true, waitMs = 6000, human 
     snap = await snapshotCurrent(cdp).catch(() => snap);
   }
   if (!snap.choices?.length && !snap.blanks?.length && !snap.sequence?.words?.length) return { ok: false, error: 'no answer controls', snapshot: snap };
+  await humanReviewPause(cdp);
   const clicked = await clickByText(cdp, '^(提交|提\\s*交|交卷|Submit)$', { human });
   if (!clicked) return { ok: false, error: 'submit button not found', snapshot: snap };
-  await sleep(1200);
+  await sleep(1100 + Math.random() * 900);
   let confirmClicked = null;
   if (confirm) {
     const state = await snapshotCurrent(cdp).catch(() => null);
     if (state?.dialogs?.length) {
-      const confirmed = await clickByText(cdp, '^(确定|确认|继续提交|提交|确认提交)$', { withinDialog: true });
+      const confirmed = await clickByText(cdp, '^(确定|确认|继续提交|提交|确认提交)$', { human: true, withinDialog: true });
       if (confirmed) {
         confirmClicked = confirmed;
-        await sleep(1500);
+        await sleep(1400 + Math.random() * 1200);
       }
     }
   }
-  await sleep(waitMs);
+  const settleMs = Math.max(1000, Number(waitMs) || 6000) + Math.floor(Math.random() * 2500);
+  await sleep(settleMs);
   let after = await snapshotCurrent(cdp).catch(() => null);
   if (!after?.result?.score) {
-    await sleep(1500);
+    await sleep(1200 + Math.random() * 800);
     const retry = await snapshotCurrent(cdp).catch(() => null);
     if (retry) after = retry;
   }
@@ -1001,6 +1071,7 @@ export async function watchMedia(cdp, { rate = 2, timeoutMs = 900000, preferredI
   let noticeSince = null;
   let lastNoticeClickAt = 0;
   let seekAttempted = false;
+  const seekDelay = 1200 + Math.random() * 1600;
   const first = await callPlayer(cdp, 'mediaCmd', ['play', rate, idx]);
   let lastInfo = first.media;
   if (onTick && lastInfo) onTick(lastInfo);
@@ -1028,8 +1099,8 @@ export async function watchMedia(cdp, { rate = 2, timeoutMs = 900000, preferredI
       }
       if (Date.now() - lastNoticeClickAt > 1200) {
         lastNoticeClickAt = Date.now();
-        await trustedClick(cdp, r.notice.x, r.notice.y, { human: false }).catch(() => {});
-        await sleep(700);
+        await trustedClick(cdp, r.notice.x, r.notice.y, { human: true }).catch(() => {});
+        await sleep(700 + Math.random() * 400);
       }
       pausedSince = null;
       pausedNotified = false;
@@ -1042,12 +1113,12 @@ export async function watchMedia(cdp, { rate = 2, timeoutMs = 900000, preferredI
     if (!m) continue;
     lastInfo = m;
     if (onTick) onTick(m);
-    if (!seekAttempted && !m.ended && m.duration > 0) {
-      if (m.duration <= 4 || m.currentTime >= m.duration - 4) {
+    if (!seekAttempted && !m.ended && m.duration > 0 && Date.now() - started >= seekDelay) {
+      if (m.duration <= 2 || m.currentTime >= m.duration - 1) {
         seekAttempted = true;
       } else {
         seekAttempted = true;
-        const seek = await callPlayer(cdp, 'mediaCmd', ['seekNearEnd', 3, idx]).catch(() => null);
+        const seek = await callPlayer(cdp, 'mediaCmd', ['seekNearEnd', 4, idx]).catch(() => null);
         if (seek?.seeked) {
           pausedSince = null;
           pausedNotified = false;
@@ -1126,8 +1197,8 @@ export async function dwellReading(cdp, { seconds, expectedPath = '', shouldStop
     const notice = await callPlayer(cdp, 'noticeTarget').catch(() => null);
     if (notice && Date.now() - lastNoticeClickAt > 1200) {
       lastNoticeClickAt = Date.now();
-      await trustedClick(cdp, notice.x, notice.y, { human: false }).catch(() => {});
-      await sleep(700);
+      await trustedClick(cdp, notice.x, notice.y, { human: true }).catch(() => {});
+      await sleep(700 + Math.random() * 400);
     }
     await sleep(Math.min(500, Math.max(150, sec * 1000 - (Date.now() - started))));
   }
@@ -1172,13 +1243,13 @@ export async function traverseVocabulary(cdp, { expectedPath = '', shouldStop = 
     const notice = await callPlayer(cdp, 'noticeTarget').catch(() => null);
     if (notice && Date.now() - lastNoticeAt > 1500) {
       lastNoticeAt = Date.now();
-      await trustedClick(cdp, notice.x, notice.y, { human: false }).catch(() => {});
-      await sleep(500);
+      await trustedClick(cdp, notice.x, notice.y, { human: true }).catch(() => {});
+      await sleep(500 + Math.random() * 400);
       continue;
     }
-    await trustedClick(cdp, state.x, state.y, { human: false }).catch(() => {});
+    await trustedClick(cdp, state.x, state.y, { human: true }).catch(() => {});
     clicks += 1;
-    await sleep(intervalMs);
+    await sleep(intervalMs + 220 + Math.random() * 380);
   }
   return { ok: false, timedOut: true, ratio: lastRatio, clicks, elapsedMs: Date.now() - started };
 }
@@ -1298,8 +1369,8 @@ export async function hoursActivityPulse(cdp) {
   try {
     const notice = await callPlayer(cdp, 'noticeTarget').catch(() => null);
     if (notice) {
-      await trustedClick(cdp, notice.x, notice.y, { human: false }).catch(() => {});
-      await sleep(400);
+      await trustedClick(cdp, notice.x, notice.y, { human: true }).catch(() => {});
+      await sleep(400 + Math.random() * 400);
       result.noticeDismissed = true;
     }
   } catch {}
@@ -1308,8 +1379,8 @@ export async function hoursActivityPulse(cdp) {
     if (idle && idle.found) {
       result.idleText = String(idle.text || '').slice(0, 200);
       if (idle.target) {
-        await trustedClick(cdp, idle.target.x, idle.target.y, { human: false }).catch(() => {});
-        await sleep(600);
+        await trustedClick(cdp, idle.target.x, idle.target.y, { human: true }).catch(() => {});
+        await sleep(600 + Math.random() * 400);
         result.idleDismissed = true;
       }
     }

@@ -2,11 +2,11 @@
 
 针对 U校园（Unipus）的 DSH 插件：只读取并处理**必修**内容，支持自动完成视频/音频/阅读/练习，自动将题目发到当前 DSH 对话由 AI 作答并调用工具填写提交，支持低分重做、刷课时与定时关机。
 
-> 仅处理必修项，不读取或操作非必修内容；不绕过验证码或平台风控。请遵守课程与学校相关规定使用。
+> 仅处理必修项，不读取或操作非必修内容；不绕过验证码或平台权限校验。请遵守课程与学校相关规定使用。
 
 ## 下载与安装
 
-- **最新版本**：[v2.20.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.20.0/unipus-study-companion-2.20.0.zip)
+- **最新版本**：[v2.21.0 下载](https://github.com/Huzhenghua/U_Campus/releases/download/v2.21.0/unipus-study-companion-2.21.0.zip)
 - **全部版本**：[Releases](https://github.com/Huzhenghua/U_Campus/releases)
 - 安装方式：下载对应的 `unipus-study-companion-<版本>.zip`，在 DSH 中安装/更新插件后**完整重启 DSH NEXT** 生效。
 
@@ -14,11 +14,13 @@
 
 - **仅必修**：只保留 `strategies.required=true` 的正式必修项；非必修内容不会出现在列表、不会被打开或自动处理。
 - **自动学习必修**：按队列打开未完成必修项，识别页面类型后处理。
-  - 视频/音频：页面内真实播放，2x 倍速，实时检测暂停并恢复继续播放。
+  - 视频/音频：页面内真实播放，2x 倍速，实时检测暂停并恢复继续播放；快进改为随机落在视频最后 1–4 秒内。
   - 阅读：纯阅读页（`rich-text-read`，Reading in detail）驻留约 3 分钟（180 秒）；其他阅读按内容长度驻留。
   - 词汇卡片：自动浏览全部卡片并验收平台进度。
-  - 词汇学练（`vocabulary-learn-practice`）：电脑端被平台拦截、要求“请在手机APP中学习”的必修模块，自动调用移动端内容/答案/提交接口完成并验收进度。
+  - 词汇学练（`vocabulary-learn-practice`）：电脑端被平台拦截、要求“请在手机APP中学习”的必修模块，自动调用移动端内容/答案/提交接口完成并验收进度，并加入学习/逐题作答延迟降低自动化特征。
   - 练习/答题：把题目整理后发到当前 DSH 对话，由 DSH AI 作答并调用 `unipus_answer_quiz` 工具填写、提交、验收；支持外部 AI 与面板手动答案兜底。
+- **拟人节奏**：每次点击/填写前至少等待 1.5 秒并叠加随机抖动，答题前有审题停顿，提交前随机移动鼠标/滚动并停留，提交与结果读取等待随机化。
+- **版本更新检测**：启动/打开面板时自动检查 GitHub 最新 Release，发现新版本在面板顶部提醒，点击“点击更新”下载最新 zip 并定位文件（或打开 Release 页面）。
 - **题型专属提示词**：覆盖内嵌下拉选择、选词填空、摘要/句子填空、普通填空、简答/改写、翻译、单选、多选、判断、阅读理解、段落匹配、听力、词汇、配对/排序匹配（`sequence`）等，按题型自动附加专属作答规则。
 - **低分重做**：读取已完成必修练习的历史分数，低于 60 分标记为“需重做”；每轮点击“开始自动学习”时重新进入队列作答，同轮重做仍低分则跳过等待下一轮。
 - **刷课时**：随机进入一个必修页面并定时模拟鼠标/滚动/按键活动、关闭未操作提示、恢复暂停媒体；可随时停止或定时关闭，可选关闭后 1 分钟内关机（可取消）。
@@ -51,6 +53,7 @@ U_campus/
 
 | 版本 | 日期 | 发布说明 / 下载 |
 |---|---|---|
+| v2.21.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.21.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.21.0/unipus-study-companion-2.21.0.zip) |
 | v2.20.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.20.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.20.0/unipus-study-companion-2.20.0.zip) |
 | v2.19.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.19.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.19.0/unipus-study-companion-2.19.0.zip) |
 | v2.18.0 | 2026-12-23 | [Release](https://github.com/Huzhenghua/U_Campus/releases/tag/v2.18.0) · [zip](https://github.com/Huzhenghua/U_Campus/releases/download/v2.18.0/unipus-study-companion-2.18.0.zip) |

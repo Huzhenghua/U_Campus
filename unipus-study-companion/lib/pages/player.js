@@ -2,7 +2,7 @@
 // inline blank filling, notice dismissal, and media control.
 // Adapted from 66Union/ucampus-auto (MIT License); see ../../THIRD_PARTY_NOTICES.md.
 (() => {
-  if (globalThis.__DSH_UNIPUS__ && globalThis.__DSH_UNIPUS__.version === 12) return true;
+  if (globalThis.__DSH_UNIPUS__ && globalThis.__DSH_UNIPUS__.version === 14) return true;
   const clean = (s) => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim();
   const oneLine = (s) => clean(s).replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   const isVis = (el) => {
@@ -487,11 +487,14 @@
     } else if (action === 'rate') {
       try { el.playbackRate = Math.min(3, Math.max(0.5, r || 1)); } catch {}
     } else if (action === 'seekNearEnd') {
-      const offset = Number.isFinite(r) && r >= 0 ? r : 3;
+      const minOffset = 1;
+      const maxOffset = Number.isFinite(r) && r > minOffset ? r : 4;
       const duration = Number(el.duration);
-      if (!Number.isFinite(duration) || duration <= offset + 0.5) {
+      if (!Number.isFinite(duration) || duration <= minOffset + 0.5) {
         return { ok: true, seeked: false, skipped: true, reason: 'too-short-or-unknown', index: idx, media: mediaList()[idx], notice: noticeTarget() };
       }
+      const cappedMax = Math.min(maxOffset, Math.max(minOffset, duration - 0.5));
+      const offset = minOffset + Math.random() * Math.max(0, cappedMax - minOffset);
       const target = Math.max(0, duration - offset);
       try {
         const ranges = el.seekable;
@@ -517,6 +520,6 @@
     return { ok: true };
   }
 
-  globalThis.__DSH_UNIPUS__ = { version: 13, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
+  globalThis.__DSH_UNIPUS__ = { version: 14, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
   return true;
 })()

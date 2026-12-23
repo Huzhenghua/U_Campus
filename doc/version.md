@@ -1,5 +1,51 @@
 # 版本迭代记录
 
+## 2.21.0 — 2026-12-23
+
+**主题**：新增插件版本自动检测与一键更新提示；按“拟人节奏、降低风控”调整点击/填写、视频快进、自动提交与词汇学练。
+
+### 功能说明
+
+- **版本自动检测与更新提醒**：新增 `lib/update.mjs`，查询 GitHub 最新 Release（`https://api.github.com/repos/Huzhenghua/U_Campus/releases/latest`）并与本地 `package.json` 版本做 semver 比较；启动、每次读取状态（6 小时缓存）和手动 `update/check` 时检查。发现新版本时，状态返回 `update` 信息，面板顶部显示更新横幅：“发现新版本 vX.Y.Z”，提供“点击更新”与“忽略此版本”。点击更新会下载最新 zip 到 `<dataDir>/updates/` 并在资源管理器定位（失败则打开 Release 页面），提示在 DSH 插件页用 zip 更新并重启。支持 `DSH_UNIPUS_UPDATE_URL` 覆盖检查地址、`DSH_UNIPUS_DISABLE_UPDATE_CHECK=1` 关闭检查、`DSH_UNIPUS_DISABLE_EXTERNAL_OPEN=1` 禁止打开外部窗口（调试用）。
+- **拟人节奏**：新增 `humanPause(minMs = 1500, jitterMs = 1500)`，所有 `trustedClick` 人类点击（选项、下拉触发/选项、提交/确认、弹窗关闭、词汇卡片翻页、刷课时弹窗）点击前至少等待 1.5 秒 + 随机抖动；所有 `fillBlank` 填写前同样等待 ≥1.5 秒 + 抖动；`applyAnswers` 开始时增加 2–5 秒审题停顿；排序题每次移动前等待 ≥1.5 秒 + 抖动；点击/填写后的稳定等待改为随机 0.2–0.6 秒。
+- **视频随机快进**：页面库版本 13 → 14，`seekNearEnd` 改为随机定位到视频最后 1–4 秒内的任意时间点（`duration - random(1, 4)`，短视频自动收缩上限）；`watchMedia` 播放后随机等待 1.2–2.8 秒再快进，并把目标范围上限由 3 改为 4；不支持 seek/`seekable` 不包含/时长 ≤1.5 秒仍回退倍速播放。
+- **自动提交降风控**：`submitCurrent` 在点击提交前新增 `humanReviewPause`（1.8–4.4 秒停留 + 随机鼠标移动/滚轮），提交与确认点击均走拟人点击（≥1.5 秒 + 抖动）；提交后确认弹窗等待、确认后等待与最终结果等待全部改为随机区间（最终等待在 `waitMs` 基础上再叠加 0–2.5 秒）。
+- **词汇学练降风控**：`completeVocabPractice` 增加可中断的拟人等待（`shouldStop`）：按词汇卡片词数模拟学习阅读时间（约 4–25 秒）、按练习题数模拟逐题作答时间（每题约 1.5–3.7 秒，整体 6–90 秒），提交前再等待 1.5–3.3 秒，提交后等待 1.2–3 秒再读进度；完成后与下一项间隔 2–4.5 秒；自动学习停止时可在提交前中断并返回 `stopped`。
+- 新增文案：`updateAvailableTitle`、`updateAvailableBody`、`updateNow`、`updateDismiss`、`updateDownloading`、`log.updateAvailable/updateDownloaded/updateOpened`、`error.E_UPDATE_NONE/E_UPDATE_DOWNLOAD`。
+
+### 与 2.20.0 的对照
+
+| 项目 | 2.20.0 | 2.21.0 |
+|---|---|---|
+| 版本检测 | 无 | 自动检查 GitHub 最新 Release，面板横幅提醒 + “点击更新”下载/定位 zip，可忽略此版本 |
+| 点击/填写节奏 | 选项/提交有人类鼠标轨迹，但填写无等待、点击间隔短 | 每次点击/填写前 ≥1.5 秒 + 随机抖动；审题停顿 2–5 秒 |
+| 视频快进 | 固定 `duration - 3` 秒 | 随机落在最后 1–4 秒内，播放后随机延迟 1.2–2.8 秒再 seek |
+| 自动提交 | 固定等待（1200/1500/6000ms） | 提交前审题/鼠标滚动停顿 1.8–4.4 秒，确认点击拟人化，各阶段等待随机化 |
+| 词汇学练 | 获取内容/答案后立即提交（约 1 秒完成） | 模拟学习 4–25 秒 + 逐题作答 6–90 秒 + 提交前后随机停顿，完成后间隔 2–4.5 秒 |
+| 页面库版本 | 13 | 14 |
+| 文案字典 | 260 键 | 270 键（新增 5 个更新 UI 文案、3 个更新日志、2 个更新错误） |
+| 测试 | 30 项 | 32 项（新增更新检测/更新流程与拟人节奏测试） |
+| 构建产物 | `dist/unipus-study-companion-2.20.0.zip` | `dist/unipus-study-companion-2.21.0.zip` |
+
+### 文件变更
+
+- 新增：`lib/update.mjs`（版本读取/比较、Release 解析、拉取与下载、打开文件夹/浏览器）
+- 改写：`lib/player.mjs`（`humanPause`、`trustedClick`/`fillBlank`/排序/词汇卡片/弹窗/刷课时拟人节奏、`humanReviewPause` 与提交随机等待、视频随机 seek 延迟、`completeVocabPractice` 拟人等待与可中断）
+- 改写：`lib/companion.js`（更新状态与动作 `update/check`、`update/open`、`update/dismiss`；状态视图与 `/state` 触发检查；词汇学练传入 `shouldStop` 并在完成后间隔）
+- 改写：`lib/pages/player.js`（`seekNearEnd` 随机 1–4 秒；版本 14）
+- 改写：`client.js`（更新横幅/按钮/忽略、更新待检查时轮询、新文案与样式）
+- 更新：`tests/unit.mjs`、`README.md`、根目录 `README.md`、`package.json`（2.21.0）
+- 记录：`doc/version.md`、`doc/mistake.md`（#11）
+
+### 测试结果
+
+- `node --check`（`lib/player.mjs`、`lib/companion.js`、`lib/update.mjs`、`lib/pages/player.js`、`client.js`）：通过
+- `node unipus-study-companion/tests/unit.mjs`：通过（32 项）
+- `node unipus-study-companion/tests/client-contract.mjs`：通过（270 键中英文一致）
+- 更新流程验证：本地 mock Release 服务返回 `v9.9.9`，`view().update` 正确显示 `available:true`、`latest:"9.9.9"`，`openUpdate()` 下载 zip 到 `updates/` 并返回路径，`dismissUpdate()` 后不再提示；真实 GitHub API 返回当前最新 `v2.20.0`，与本地版本一致不误报。
+- 拟人节奏验证：`humanPause(1500, 1500)` 实测等待约 1.55 秒；`DSH_UNIPUS_FAST=1` 时立即返回。
+- 视频快进验证：在模拟 `<video>` 上连续 30 次调用 `seekNearEnd(4)`，目标偏移全部落在 `[1.137, 3.703]` 秒（30 个不同值）；3 秒短视频目标落在 0.51–1.95 秒。
+
 ## 2.20.0 — 2026-12-23
 
 **主题**：合并 Sunday-zr 2.14.0 的三处修复（Vocabulary 补点、Reading in detail 180 秒、拖动排序走 React fiber `onSortEnd`），修复“题目做不了”的问题。

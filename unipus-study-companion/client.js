@@ -130,6 +130,16 @@ window.__ModuleLoader__.load({
       'error.E_VOCAB_PRACTICE_ANSWER': '获取词汇学练答案失败。',
       'error.E_VOCAB_PRACTICE_SUBMIT': '词汇学练提交失败。',
       'error.E_VOCAB_PRACTICE_VERIFY': '词汇学练提交后进度未更新。',
+      'error.E_UPDATE_NONE': '当前已是最新版本。',
+      'error.E_UPDATE_DOWNLOAD': '下载更新失败，请检查网络或手动打开 Release 页面。',
+      'log.updateAvailable': '发现新版本 v{latest}（当前 v{current}），请点击更新。',
+      'log.updateDownloaded': '已下载 v{version} 更新包：{path}。请在 DSH 插件页用该 zip 更新并完整重启 DSH NEXT。',
+      'log.updateOpened': '已打开 v{version} 发布页，请下载后更新。',
+      updateAvailableTitle: '发现新版本 v{latest}',
+      updateAvailableBody: '当前版本 v{current}，点击更新下载最新安装包。',
+      updateNow: '点击更新',
+      updateDismiss: '忽略此版本',
+      updateDownloading: '正在下载更新…',
       autoTitle: '自动完成必修',
       autoStart: '开始自动学习',
       autoStop: '停止',
@@ -393,6 +403,16 @@ window.__ModuleLoader__.load({
       'error.E_VOCAB_PRACTICE_ANSWER': 'Could not load vocabulary practice answers.',
       'error.E_VOCAB_PRACTICE_SUBMIT': 'Could not submit vocabulary practice.',
       'error.E_VOCAB_PRACTICE_VERIFY': 'Progress was not updated after submitting vocabulary practice.',
+      'error.E_UPDATE_NONE': 'You are already on the latest version.',
+      'error.E_UPDATE_DOWNLOAD': 'Could not download the update. Check your network or open the release page manually.',
+      'log.updateAvailable': 'New version v{latest} is available (current v{current}). Click update to download it.',
+      'log.updateDownloaded': 'Downloaded v{version} update zip: {path}. Update the plugin with that zip in DSH and restart DSH NEXT.',
+      'log.updateOpened': 'Opened the v{version} release page. Download it and update.',
+      updateAvailableTitle: 'New version v{latest} available',
+      updateAvailableBody: 'Current version v{current}. Click update to download the latest package.',
+      updateNow: 'Update now',
+      updateDismiss: 'Skip this version',
+      updateDownloading: 'Downloading update…',
       autoTitle: 'Auto-complete required items',
       autoStart: 'Start auto study',
       autoStop: 'Stop',
@@ -683,6 +703,8 @@ window.__ModuleLoader__.load({
 .ucp-metaRow{gap:7px}
 .ucp-banner{padding:10px 11px;border-radius:11px;background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent),color-mix(in srgb,var(--dsw-alias-state-success-primary) 5%,transparent))}
 .ucp-error{padding:9px 11px;border-radius:11px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}
+.ucp-update{display:flex;flex-direction:column;gap:7px;padding:10px 11px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,var(--dsw-alias-border-l1));border-radius:11px;background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-brand-primary) 13%,transparent),color-mix(in srgb,var(--dsw-alias-brand-primary) 5%,transparent))}
+.ucp-update .ucp-h{color:var(--dsw-alias-brand-primary)}
 .ucp-list{gap:6px}
 .ucp-pendingScroll{margin-top:6px}
 .ucp-unitTitle{display:flex;align-items:center;gap:8px;margin:10px 1px 3px;font-size:11px;font-weight:650;letter-spacing:.3px;color:var(--dsw-alias-label-secondary)}
@@ -1009,6 +1031,13 @@ window.__ModuleLoader__.load({
         setQuizError(null);
       }, [pendingQuizId]);
 
+      const updatePending = Boolean(state && state.update && !state.update.checkedAt && !state.update.dismissed);
+      useEffect(() => {
+        if (!updatePending) return undefined;
+        const timer = setInterval(pollState, 3000);
+        return () => clearInterval(timer);
+      }, [updatePending]);
+
       const mediaKind = state && state.currentTask ? state.currentTask.kind : null;
       // Poll the managed player continuously for the selected course, including while it
       // sits on an exercise page. That lets hash navigation remap the current task (and
@@ -1117,6 +1146,24 @@ window.__ModuleLoader__.load({
         children.push(h('div', { className: 'ucp-error', role: 'alert', key: 'error' },
           h('span', { className: 'ucp-errorText' }, T('errorTitle') + ': ' + errorText(displayError)),
           h('button', { type: 'button', className: 'ucp-btn ucp-btnLink ucp-btnSmall', onClick: dismissError, 'aria-label': T('dismiss') }, '×'),
+        ));
+      }
+
+      const updateInfo = state && state.update ? state.update : null;
+      if (updateInfo && updateInfo.available && !updateInfo.dismissed) {
+        children.push(h('div', { className: 'ucp-update', role: 'status', key: 'update' },
+          h('div', { className: 'ucp-updateTop' },
+            h('div', { className: 'ucp-updateText' },
+              h('div', { className: 'ucp-h' }, T('updateAvailableTitle', { latest: updateInfo.latest })),
+              h('div', { className: 'ucp-muted ucp-small' }, T('updateAvailableBody', { current: updateInfo.current, latest: updateInfo.latest })),
+            ),
+          ),
+          h('div', { className: 'ucp-actions' },
+            h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnPrimary', onClick: () => request('update/open'), disabled: Boolean(busy) },
+              busy === 'update/open' ? h(Fragment, null, h(Spinner), T('updateDownloading')) : T('updateNow'),
+            ),
+            h('button', { type: 'button', className: 'ucp-btn ucp-btnSmall ucp-btnLink', onClick: () => request('update/dismiss'), disabled: Boolean(busy) }, T('updateDismiss')),
+          ),
         ));
       }
 
