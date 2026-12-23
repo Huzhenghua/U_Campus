@@ -1532,7 +1532,15 @@ export class CompanionService {
         this.auto.pendingQuiz = null;
         this.pushResult(task, outcome.status, { detail: outcome.detail ?? null, progress: outcome.progress ?? null, kind: 'quiz' });
         if (outcome.status === 'done') {
-          this.log('autoTaskDone', { name: task.name });
+          if (this.autoOptions.fullScore && task.kind === 'quiz' && task.complete
+              && task.score !== null && task.score !== undefined
+              && Number.isFinite(Number(task.score)) && Number(task.score) < 100) {
+            // 未满分重做后仍未满分：标记跳过，防止 DSH 桥接路径无限重发同一题。
+            this.autoSkipped.add(task.id);
+            this.log('autoFullScoreMissed', { name: task.name, score: task.score });
+          } else {
+            this.log('autoTaskDone', { name: task.name });
+          }
         } else if (outcome.status === 'redo-needed') {
           this.autoSkipped.add(task.id);
           this.log('autoRedoNeeded', { name: task.name, score: outcome.progress?.score ?? task.score ?? '' });

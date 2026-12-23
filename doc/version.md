@@ -1,5 +1,24 @@
 # 版本迭代记录
 
+## 2.29.0 — 2026-12-23
+
+**主题**：修复“未满分重做”在 DSH 桥接（`unipus_answer_quiz`）路径下未满分题被无限重发的问题。
+
+### 问题
+
+- 2.26 的“未满分则跳过”（`autoSkipped` + `log.autoFullScoreMissed`）只写在 `runAutoLoop()` 的 outcome 分支（外部 AI 直答路径）。
+- DSH 桥接路径走 `submitQuizAnswers()`：提交后 `verifyTaskOutcome` → status `done`（任务已通过）→ 直接 `log autoTaskDone` → `resumeAutoLoop()`，**没有 autoSkipped** → `pendingRequired()` 仍包含这道仍未满分的题 → 同一题被反复重发（实测 94 分翻译题循环提示）。
+- 另外一个分数坑：`Number(null)=0` 的问题 2.26 已修（`task.score` null 守卫）。
+
+### 修复
+
+- `lib/companion.js` `submitQuizAnswers()`：`outcome.status === 'done'` 时，若 `autoOptions.fullScore` 且 `task.kind === 'quiz'` 且 `task.score` 已知且 `< 100` → `autoSkipped.add(task.id)` + `log('autoFullScoreMissed', …)`；否则照旧 `autoTaskDone`。
+- 与 `runAutoLoop()` 的外部 AI 路径行为保持一致（每题只重做一轮，未满分跳过）。
+
+### 测试
+
+- `node tests/unit.mjs`：35 passed / 0 failed；语法检查通过。
+
 ## 2.28.0 — 2026-12-23
 
 **主题**：文案调整——“满分重做”改名为“未满分重做”。
