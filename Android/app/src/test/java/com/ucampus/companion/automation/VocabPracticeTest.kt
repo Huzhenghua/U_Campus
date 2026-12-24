@@ -82,4 +82,24 @@ class VocabPracticeTest {
     )
     assertNull(HoursLoop.pickRandomHoursTask(listOf(task("vp", "vocab-practice", "vocab"))))
   }
+
+  @Test
+  fun pickRandomHoursTaskPrefersUnderCapAndExcludesCurrent() {
+    fun task(id: String, duration: Int, kind: String = "reading", tab: String = "text") = TaskItem(
+      id = id, unit = "u", unitLabel = "Unit 1", title = "t", name = id, base = "", tab = tab,
+      kind = kind, path = "p/$id", complete = true, graded = true, duration = duration,
+    )
+    val tasks = listOf(
+      task("capped", duration = HoursLoop.STUDY_CAP_SECONDS),
+      task("over", duration = HoursLoop.STUDY_CAP_SECONDS + 500),
+      task("under", duration = 100),
+    )
+    // 上限已满的小节不再刷，优先挑未达标的
+    assertEquals("under", HoursLoop.pickRandomHoursTask(tasks) { 0.0 }?.id)
+    // 当前正在挂的小节被排除，只剩已达标的兜底
+    val switched = HoursLoop.pickRandomHoursTask(tasks, excludeId = "under") { 0.0 }
+    assertTrue(switched != null && switched.id != "under")
+    // 全部未达标且只剩一个时仍可返回它（不去重到空）
+    assertEquals("under", HoursLoop.pickRandomHoursTask(listOf(task("under", 0)), excludeId = "under") { 0.0 }?.id)
+  }
 }

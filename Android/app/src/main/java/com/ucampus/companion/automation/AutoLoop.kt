@@ -214,12 +214,14 @@ class AutoLoop(
   /** 打开任务对应的播放器页并等待渲染完成（对应 PC 端 gotoLeaf/openLeaf + waitPlayerReady）。 */
   private suspend fun openTask(task: TaskItem) {
     val course = tutorial ?: error("course missing")
-    val url = Inventory.playerUrl(course, task.path)
-    driver.open(url)
+    // 每次导航带一次性 `_r` 参数强制整页加载：平台的「学习时长」只记在整页加载那一刻
+    // URL 里的小节上，只改 hash 的同文档跳转不换账本，时长会算到上一节上。
+    fun taskUrl() = Inventory.taskPlayerUrl(course, task.path)
+    driver.open(taskUrl())
     delay(1200)
     if (currentLeafPath() != task.path) {
       // 当前页面的路由同步可能覆盖 hash，再导航一次确保落到目标任务
-      driver.open(url)
+      driver.open(taskUrl())
       delay(1200)
     }
     // 让 SPA 完成 hash 路由切换；过早刷新会被平台重置到 Unit 1 第一个视频
@@ -235,7 +237,7 @@ class AutoLoop(
     var snap = waitPlayerReady(30_000)
     if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
       if (currentLeafPath() != task.path) {
-        driver.open(url)
+        driver.open(taskUrl())
         delay(1800)
       }
       if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {

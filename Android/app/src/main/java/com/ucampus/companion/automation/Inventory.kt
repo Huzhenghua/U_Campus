@@ -121,6 +121,25 @@ object Inventory {
     return url
   }
 
+  /**
+   * 给播放器 URL 加一次性随机查询参数，强制**整页加载**。
+   *
+   * 平台的「学习时长」只记在整页加载那一刻 URL 里的小节上：同文档的 hash 路由切换
+   * （只改 # 后面）不会换账本，时长仍然算到上次整页加载的那一节（通常已达 1220 秒上限），
+   * 表现为本地计时在走、平台学习时长不涨。查询串不同 → WebView 重新加载文档 → 账本切到目标小节。
+   */
+  fun forceReloadUrl(url: String, nonce: Long = System.nanoTime()): String {
+    val hashIndex = url.indexOf('#')
+    val base = if (hashIndex >= 0) url.substring(0, hashIndex) else url
+    val hash = if (hashIndex >= 0) url.substring(hashIndex) else ""
+    val sep = if (base.contains('?')) '&' else '?'
+    return "$base${sep}_r=$nonce$hash"
+  }
+
+  /** 打开指定任务并强制整页加载（用于切换任务/小节的场景）。 */
+  fun taskPlayerUrl(tutorial: CourseItem, path: String): String =
+    forceReloadUrl(playerUrl(tutorial, path))
+
   private class Collector(private val progressByUnit: Map<String, JSONObject>) {
     val tasks = mutableListOf<TaskItem>()
     val missing = mutableListOf<String>()

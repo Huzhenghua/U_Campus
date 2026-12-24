@@ -1,5 +1,41 @@
 ﻿# 版本迭代记录
 
+## Android 1.5.2 — 2026-12-24
+
+**主题**：修复刷课时「本地计时在走但平台必修学习时长不涨」。
+
+### 根因（真机 CDP + 平台接口实测）
+
+- 平台按「**整页加载那一刻 URL 里的小节**」记学习时长（`uai.unipus.cn/api/tla/learningDetail/studyRecord/unitTaskSituation` 的每节 `duration`）。
+  - 实测：`location.href` 只改 hash 跳到新小节（同文档）65 秒后，旧小节仍 +60 秒、新小节 0 增长；
+  - 给 URL 加一次性 `&_r=` 参数强制整页加载后，新小节才开始增长（567 → 627）。
+- 我们 `WebViewDriver.open` 明确把「同 base URL 只差 hash」视为同文档跳转不重载，因此刷课时/自动学习切换任务时学习时长仍记在上一节（往往已达上限）。
+- 平台对单个必修小节有学习时长上限（约 1220 秒 = 20 分 20 秒），原来刷课时一直挂同一节，停满后继续挂也不再累加。
+
+### 与 1.5.1 的对照
+
+| 项目 | 1.5.1 | 1.5.2 |
+|---|---|---|
+| 任务页打开方式 | `Inventory.playerUrl` → 同 base 仅 hash 变化 → WebView 同文档跳转不重载，学习时长记在旧小节 | `Inventory.forceReloadUrl/taskPlayerUrl` 在 `#` 前加 `_r=<nonce>` 强制整页加载；`HoursLoop.openTask`、`AutoLoop.openTask` 每次导航/重试/重开都使用 |
+| 刷课时选节 | 随机任意必修非学练小节（可能是已封顶的） | `pickRandomHoursTask` 优先 `duration < 1220` 的未达标小节，支持 `excludeId`，全达标时兜底 |
+| 长时间挂机 | 一直停在同一节，满 1220 秒后不再涨 | 每节停满 1220 秒自动切到另一个未达标小节，更新任务显示与前台通知，日志 `hoursTaskSwitched` |
+| 版本号 | versionCode 19 / 1.5.1 | versionCode 20 / 1.5.2 |
+
+### 变更文件
+
+- `automation/Inventory.kt`：新增 `forceReloadUrl`、`taskPlayerUrl`。
+- `automation/HoursLoop.kt`：`openTask` 使用 `taskPlayerUrl`；新增 `STUDY_CAP_SECONDS/MILLIS`、轮换切换逻辑（`allTasks`、`leafStartedAt`、`hoursTaskSwitched`）；`pickRandomHoursTask` 优选未达标小节 + `excludeId`。
+- `automation/AutoLoop.kt`：`openTask` 使用 `taskPlayerUrl`（顺带让自动学习各任务也按整页加载记账）。
+- `ui/LogText.kt`：新增 `hoursTaskSwitched`。
+- `test/.../VocabPracticeTest.kt`：新增 `pickRandomHoursTaskPrefersUnderCapAndExcludesCurrent`。
+- `app/build.gradle.kts`：versionCode 20 / versionName 1.5.2。
+
+### 验证（真机 1.5.2）
+
+- 点「开始刷课时」→ `hoursStarted {name=Understanding, unit=Unit 1}` → 页面 URL 带 `&_r=995241349839040` 整页加载到 `Understanding`。
+- 平台 `studyRecord`：该小节 `duration` 746 → 867 → 1044 秒（总时长 5 分 37 秒，含锁屏 95 秒）；锁屏期间 867 → 1044（+177）仍在累计。
+- 点「停止」→ `hoursStopping` / `hoursStopped {elapsed=5分37秒}`。
+
 ## Android 1.5.1 — 2026-12-24
 
 **主题**：修复练习（Exercise）类任务「找不到提交按钮」——平台按钮文案是「提 交」（带空格），旧的整词精确匹配失败。

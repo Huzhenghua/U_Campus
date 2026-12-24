@@ -40,6 +40,24 @@
 | 32 | 2026-12-24 | `Android/.../HoursLoop.kt` | 点「开始刷课时」后卡在“程序正在初始化”，未真正进入学习页（简化版打开流程缺少 hash 校验与 reload 解卡） | 已解决 |
 | 33 | 2026-12-24 | `Android/.../HoursService.kt` | 锁屏后刷课时被 vivo 系统冻结（`GreezeManager freezeUid reason=screen_off`，唤醒锁被 DISABLED），计时/活动中断 | 已解决 |
 | 34 | 2026-12-24 | `Android/.../assets/js/player.js` `QuizSolver.kt` | 练习类任务「找不到提交按钮」，单词/视频任务正常；填答案途中页面重载后答案丢失 | 已解决 |
+| 35 | 2026-12-24 | `Android/.../automation/Inventory.kt` `HoursLoop.kt` `AutoLoop.kt` | 刷课时本地计时在走，但平台「必修学习时长」不涨（只改 hash 的同文档跳转不换学习时长账簿；单节 1220 秒封顶后继续挂也不再累加） | 已解决 |
+
+## #35 刷课时计时不计入必修学习时长
+
+**现象**：刷课时界面「已挂 mm:ss」正常计时，但 U校园「学习记录 / 必修学习时长」不增加。
+
+**取证**（真机 CDP + 平台 `studyRecord` 接口实测）：
+1. `GET https://uai.unipus.cn/api/tla/learningDetail/studyRecord/unitTaskSituation` 返回每个小节的 `duration`（秒），即学习时长来源。
+2. 在学习页里用 `location.href` 改 hash 跳到小节 A（同文档导航，没有重新加载）：65 秒后旧小节仍在 +60 秒，A 保持 567 不动 → **平台按「整页加载那一刻 URL 里的小节」记账**。
+3. 给 URL 加一次性 `&_r=<随机数>` 强制整页加载后再看：A 567 → 627（+60），旧小节停止增长。
+4. 我们 `WebViewDriver.open` 把「同 base URL 只差 hash」当同文档跳转（只 loadUrl hash 变化，不重新加载页面），于是刷课时/自动学习切任务时时长算在旧小节上（常常已封顶）。
+
+**修复**（1.5.2）：
+- `Inventory.forceReloadUrl/taskPlayerUrl`：在 `#` 之前插入 `_r=<nonce>`，强制文档重载。
+- `HoursLoop.openTask` / `AutoLoop.openTask` 每次导航（含重试、重开）都用 `taskPlayerUrl`。
+- 单节时长上限 1220 秒（20分20秒）：`pickRandomHoursTask` 优先 `duration < 1220` 的小节并支持 `excludeId`；`HoursLoop` 每节停满 1220 秒自动切到下一个未达标小节（日志 `hoursTaskSwitched`，同时更新任务显示和通知）。
+
+**验证**（真机，1.5.2）：开始刷课时后 URL 带 `&_r=…` 整页加载到 `Understanding`；5 分 37 秒（含锁屏 95 秒）后该小节 `duration` 746 → 1044 秒（+298），锁屏期间 867 → 1044（+177）持续累计。
 
 ## #34 练习任务「找不到提交按钮」
 

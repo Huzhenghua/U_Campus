@@ -36,6 +36,7 @@ class HoursLoop(
   private var finished = true
   private var state = HoursState()
   private var wakeLock: PowerManager.WakeLock? = null
+  private var allTasks: List<TaskItem> = emptyList()
 
   val running: Boolean get() = job?.isActive == true
 
@@ -52,6 +53,7 @@ class HoursLoop(
   fun start(course: CourseItem, tasks: List<TaskItem>, minutes: Int?): Boolean {
     if (running) return false
     val task = pickRandomHoursTask(tasks) ?: return false
+    allTasks = tasks
     val now = System.currentTimeMillis()
     val durationMinutes = minutes?.takeIf { it > 0 }?.coerceIn(1, 1440)
     stopped = false
@@ -125,8 +127,10 @@ class HoursLoop(
     }
   }
 
-  private suspend fun loop(course: CourseItem, task: TaskItem) {
+  private suspend fun loop(course: CourseItem, initialTask: TaskItem) {
+    var task = initialTask
     openTask(course, task)
+    var leafStartedAt = System.currentTimeMillis()
     publish { it.copy(phase = "running", detail = "驻留中") }
 
     var nextPulseAt = System.currentTimeMillis() + activityDelay()
@@ -142,6 +146,29 @@ class HoursLoop(
         lastTickAt = now
         val elapsed = ((now - state.startedAt) / 1000L).toInt().coerceAtLeast(0)
         publish { it.copy(elapsedSeconds = elapsed) }
+      }
+      // 平台对单个必修小节的时长上限约 1220 秒，停满后继续挂也不会再涨；
+      // 到点换到另一个未达标的小节，学习时长才能接着累计。
+      if (now - leafStartedAt >= STUDY_CAP_MILLIS) {
+        val next = pickRandomHoursTask(allTasks, excludeId = task.id)
+        if (next != null && next.id != task.id) {
+          try {
+            openTask(course, next)
+            log("hoursTaskSwitched", mapOf("from" to task.name, "to" to next.name))
+            task = next
+            leafStartedAt = System.currentTimeMillis()
+            publish { it.copy(taskId = task.id, taskName = task.name, unitLabel = task.unitLabel, detail = "驻留中") }
+            appContext?.let { HoursService.update(it, "刷课时中：${task.name}") }
+          } catch (cancel: CancellationException) {
+            throw cancel
+          } catch (error: Exception) {
+            // 换页失败就继续留在当前小节，下一个周期再试
+            publish { it.copy(detail = "切换小节失败：${(error.message ?: "").take(40)}") }
+            leafStartedAt = System.currentTimeMillis()
+          }
+        } else {
+          leafStartedAt = System.currentTimeMillis()
+        }
       }
       if (now >= nextPulseAt) {
         try {
@@ -173,6 +200,7 @@ class HoursLoop(
           publish { it.copy(redirectCount = it.redirectCount + 1) }
           log("hoursPageRestored", mapOf("name" to task.name))
           openTask(course, task)
+          leafStartedAt = System.currentTimeMillis()
           publish { it.copy(detail = "驻留中") }
         }
       }
@@ -180,14 +208,20 @@ class HoursLoop(
     }
   }
 
-  /** 打开任务页并等待播放器就绪（与 AutoLoop.openTask 一致：处理 hash 路由、解卡“程序正在初始化”、关闭提示弹窗）。 */
+  /**
+   * 打开任务页并等待播放器就绪（与 AutoLoop.openTask 一致：处理 hash 路由、解卡“程序正在初始化”、关闭提示弹窗）。
+   *
+   * 这里每次都用 `Inventory.taskPlayerUrl` 生成带一次性 `_r` 参数的 URL：平台的「学习时长」
+   * 只记在整页加载那一刻 URL 里的小节上，只改 hash 的同文档跳转不会切换，
+   * 会导致刷课时本地计时在走、平台学习时长不涨。
+   */
   private suspend fun openTask(course: CourseItem, task: TaskItem) {
-    val url = Inventory.playerUrl(course, task.path)
-    driver.open(url)
+    fun taskUrl() = Inventory.taskPlayerUrl(course, task.path)
+    driver.open(taskUrl())
     delay(1200)
     if (currentLeafPath() != task.path) {
       // 当前页面的路由同步可能覆盖 hash，再导航一次确保落到目标任务
-      driver.open(url)
+      driver.open(taskUrl())
       delay(1200)
     }
     // 让 SPA 完成 hash 路由切换；过早刷新会被平台重置到 Unit 1 第一个视频
@@ -203,7 +237,7 @@ class HoursLoop(
     var snap = waitPlayerReady(30_000)
     if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
       if (currentLeafPath() != task.path) {
-        driver.open(url)
+        driver.open(taskUrl())
         delay(1800)
       }
       if (snap == null || !snap.optBoolean("isPlayer") || snap.optBoolean("initializing") || currentLeafPath() != task.path) {
@@ -392,15 +426,31 @@ class HoursLoop(
   }
 
   companion object {
-    /** 随机挑一个必修任务用于刷课时：优先阅读/视频/词汇页，跳过词汇学练。 */
-    fun pickRandomHoursTask(tasks: List<TaskItem>, random: () -> Double = { Random.nextDouble() }): TaskItem? {
+    /** 平台对单个必修小节的学习时长上限（20 分 20 秒 = 1220 秒，达到后继续停留不再累加）。 */
+    const val STUDY_CAP_SECONDS = 1220
+    const val STUDY_CAP_MILLIS = STUDY_CAP_SECONDS * 1000L
+
+    /**
+     * 随机挑一个必修任务用于刷课时：优先阅读/视频/词汇页，跳过词汇学练。
+     * 优先挑学习时长还没到上限（[STUDY_CAP_SECONDS]）的小节；全部达标时退回任意可用小节。
+     */
+    fun pickRandomHoursTask(
+      tasks: List<TaskItem>,
+      excludeId: String? = null,
+      random: () -> Double = { Random.nextDouble() },
+    ): TaskItem? {
       val candidates = tasks.filter { it.kind != "vocab-practice" }
       if (candidates.isEmpty()) return null
-      val preferred = candidates.filter {
+      val withoutCurrent = if (excludeId != null && candidates.any { it.id != excludeId }) {
+        candidates.filter { it.id != excludeId }
+      } else candidates
+      val underCap = withoutCurrent.filter { it.duration < STUDY_CAP_SECONDS }
+      val base = if (underCap.isNotEmpty()) underCap else withoutCurrent
+      val preferred = base.filter {
         it.kind == "reading" || it.kind == "media" || it.kind == "vocabulary" ||
           it.tab == "text" || it.tab == "video"
       }
-      val pool = if (preferred.isNotEmpty()) preferred else candidates
+      val pool = if (preferred.isNotEmpty()) preferred else base
       val value = random().let { if (it.isFinite()) it else 0.0 }
       val index = minOf(pool.size - 1, maxOf(0, (value * pool.size).toInt()))
       return pool[index]
