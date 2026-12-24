@@ -39,6 +39,24 @@
 | 31 | 2026-12-24 | `Android/.../VocabPracticeTest.kt` | 新增单测两处断言错误：`getString("value")` 取到 JSONArray；测试任务 `tab` 默认值让 quiz 进入优选池 | 已解决 |
 | 32 | 2026-12-24 | `Android/.../HoursLoop.kt` | 点「开始刷课时」后卡在“程序正在初始化”，未真正进入学习页（简化版打开流程缺少 hash 校验与 reload 解卡） | 已解决 |
 | 33 | 2026-12-24 | `Android/.../HoursService.kt` | 锁屏后刷课时被 vivo 系统冻结（`GreezeManager freezeUid reason=screen_off`，唤醒锁被 DISABLED），计时/活动中断 | 已解决 |
+| 34 | 2026-12-24 | `Android/.../assets/js/player.js` `QuizSolver.kt` | 练习类任务「找不到提交按钮」，单词/视频任务正常；填答案途中页面重载后答案丢失 | 已解决 |
+
+## #34 练习任务「找不到提交按钮」
+
+**现象**：用户反馈只能做单词/视频类任务，练习（Exercise）类日志 `提交按钮未找到`；填答案过程中页面刷新，答案丢失。
+
+**取证**：用 CDP 连真机 WebView 读实际 DOM，提交按钮是
+`<div class="question-common-course-page"><div class="course-page-buttons"><a class="btn">提 交</a></div></div>`。
+`auto.js textTarget` 把文本折叠成 `提 交`（保留空格），再用 `^(提交|提交答案|…)$` 整词匹配 → 永不命中；同页实测旧正则返回 `[]`。
+
+**修复**：
+1. `player.js` 新增 `submitTarget()`：去空白匹配 `^(提交|提交答案|提交作业|提交本页|交卷|…)$`，选择器覆盖 `#pc-foot`/`.pc-foot`/`.question-common-course-page a.btn`，优先视口内未禁用按钮，`scrollIntoView` 后重新读坐标。
+2. `auto.js textTarget` 与 `player.js genericTarget` 增加「去全部空白再匹配一次」，兼容「提 交」「确 定」。
+3. `QuizSolver.submit` 多轮重试：失败 → 滚到页底重找 → 关提示弹窗重找 → 输出诊断（底部按钮文本/候选数）。
+4. 点击错位：选择题与提交按钮都改为「先停顿 → 重新取坐标 → 立即点击」。
+5. 页面重载：`pageToken()` 对比填答案前后，发现重载用新快照重填一次。
+
+**状态**：已解决（1.5.1）；真机 CDP 验证 `submitTarget()` 能定位 `提 交`，待有新练习任务时复验完整提交流程。
 
 ## #33 锁屏后刷课时被 vivo 冻结
 

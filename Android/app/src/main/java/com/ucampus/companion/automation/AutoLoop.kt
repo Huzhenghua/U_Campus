@@ -401,7 +401,15 @@ class AutoLoop(
 
   /** 练习页：快照 → AI 作答（或手动接管）→ 填答案 → 提交。 */
   private suspend fun solveQuiz(task: TaskItem): Boolean? {
-    val snapshot = QuizSolver.snapshot(driver) ?: return false
+    var snapshot = QuizSolver.snapshot(driver) ?: return false
+    if (snapshot.optBoolean("initializing")) {
+      // 卡在“程序正在初始化”时题目区是空的：此时填答案会失败、提交按钮也不存在，先刷新解卡
+      log("autoTaskReload", mapOf("name" to task.name), "warn")
+      driver.reload()
+      delay(4500)
+      PageLib.inject(driver)
+      snapshot = QuizSolver.snapshot(driver) ?: return false
+    }
     if (snapshot.optBoolean("mobileOnly")) {
       log("autoMobileOnly", mapOf("name" to task.name), "warn")
       return false
@@ -442,12 +450,27 @@ class AutoLoop(
       }
     }
 
-    val report = QuizSolver.apply(driver, snapshot, answers) { stopped }
+    val tokenBefore = QuizSolver.pageToken(driver)
+    var report = QuizSolver.apply(driver, snapshot, answers) { stopped }
     log(
       "autoApplied",
       mapOf("applied" to report.applied.toString(), "failed" to report.failed.toString()),
       if (report.failed > 0) "warn" else "info",
     )
+    // 部分题型在填入过程中会整页重载（React 路由重渲染 / 平台刷新），答案与提交按钮会一起丢失。
+    // 这里对比页面标识，发现重载就用新快照重填一次。
+    if (QuizSolver.pageToken(driver) != tokenBefore) {
+      log("autoPageReloaded", mapOf("name" to task.name), "warn")
+      val freshSnap = QuizSolver.snapshot(driver)
+      if (freshSnap != null) {
+        report = QuizSolver.apply(driver, freshSnap, answers) { stopped }
+        log(
+          "autoReapplied",
+          mapOf("applied" to report.applied.toString(), "failed" to report.failed.toString()),
+          if (report.applied == 0) "warn" else "info",
+        )
+      }
+    }
     if (report.applied == 0) return false
     delay(600L + HumanPacing.rand(0, 600))
     if (task.path.isNotBlank() && currentLeafPath() != task.path) {
@@ -459,7 +482,17 @@ class AutoLoop(
       publish { it.copy(answeredCount = it.answeredCount + 1) }
       log("autoSubmitted", mapOf("name" to task.name))
     } else {
-      log("autoSubmitFailed", mapOf("name" to task.name), "warn")
+      // 输出页面底部按钮文本等线索，便于定位是按钮缺失、按钮被禁用还是页面仍在加载
+      val probe = QuizSolver.probe(driver)
+      val footer = probe?.optJSONArray("footerButtons")?.let { arr ->
+        (0 until arr.length()).joinToString("/") { arr.optString(it, "") }
+      }.orEmpty()
+      val candidates = probe?.optJSONArray("candidates")?.length() ?: 0
+      log(
+        "autoSubmitFailed",
+        mapOf("name" to task.name, "buttons" to footer.ifBlank { "无" }, "candidates" to candidates.toString()),
+        "warn",
+      )
     }
     delay(1000L + HumanPacing.rand(0, 2000))
     return submitted

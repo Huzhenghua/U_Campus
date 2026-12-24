@@ -38,7 +38,8 @@
       if (scanned++ > limit) break;
       const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!text || text.length > 24) continue;
-      if (!re.test(text)) continue;
+      // 平台不少按钮文案带空格（如「提 交」「确 定」），去掉空白后再匹配一次
+      if (!re.test(text) && !re.test(text.replace(/\s+/g, ''))) continue;
       if (!visible(el)) continue;
       const r = el.getBoundingClientRect();
       return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, text: text.slice(0, 40) };

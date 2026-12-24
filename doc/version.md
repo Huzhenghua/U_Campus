@@ -1,5 +1,48 @@
 ﻿# 版本迭代记录
 
+## Android 1.5.1 — 2026-12-24
+
+**主题**：修复练习（Exercise）类任务「找不到提交按钮」——平台按钮文案是「提 交」（带空格），旧的整词精确匹配失败。
+
+### 真机取证（CDP 连 WebView 实际 DOM）
+
+```
+<div class="question-common-course-page question-common-course-page--with-tip">
+  <div class="course-page-tip">提交时间… 提交平均分：--</div>
+  <a class="course-page-tip-detail">作答详情</a>
+  <div class="course-page-buttons"><a class="btn">提 交</a></div>
+</div>
+```
+
+旧逻辑用 `auto.js textTarget` 把文本折叠成空格形式（`提 交`）再用 `^(提交|提交答案|…)$` 整词匹配 → **恒不命中**；实测同页旧正则返回空数组，新逻辑返回 `{ok:true,text:"提交",tag:"A",cls:"btn",inView:true}`。
+
+### 与 1.5.0 的对照
+
+| 项目 | 1.5.0 | 1.5.1 |
+|---|---|---|
+| 提交按钮识别 | `textTarget` 整词精确匹配，`提 交` 匹配不到 | 新增 `player.js submitTarget()`：按去空白文本匹配，选择器覆盖 `#pc-foot` / `.pc-foot` / `.question-common-course-page a.btn`，优先视口内且未禁用的按钮，自动 `scrollIntoView` 后回读取坐标 |
+| 按钮匹配通用性 | `auto.js textTarget` / `genericTarget` 只匹配折叠空格文本 | 两者都增加「去掉全部空白再匹配一次」，兼容「提 交」「确 定」等文案 |
+| 提交重试 | 只试一次 | 失败后滚到页面底部再找一次；再失败就关闭提示弹窗后重试；仍失败输出诊断（底部按钮文本、候选数量） |
+| 点击错位（“填着填着页面刷新了”） | 先取坐标再停顿 1.5s+，期间重排会点偏 | 选择题改为「先停顿 → 重新取坐标 → 立即点击」，提交按钮同样停顿后重新定位 |
+| 页面重载兜底 | 无 | `pageToken()`（href + `performance.timeOrigin`）对比填答案前后；发现重载则用新快照重填一次（`autoPageReloaded` / `autoReapplied`） |
+| 初始化卡死 | 只在上层 `openTask` 解卡 | `solveQuiz` 内检测 `initializing` 再次 reload 解卡 |
+| 版本号 | versionCode 18 / 1.5.0 | versionCode 19 / 1.5.1 |
+
+### 变更文件
+
+- `assets/js/player.js`：新增 `SUBMIT_RE` / `submitElements` / `submitProbe` / `submitTarget` / `pageToken`，导出到 `__DSH_UNIPUS__`（version 16）；`genericTarget` 增加去空白匹配。
+- `assets/js/auto.js`：`textTarget` 增加去空白匹配。
+- `automation/QuizSolver.kt`：`submit()` 改为多轮重试（底部滚动 / 关弹窗）；`trySubmit()` 停顿后重新定位；新增 `probe()`、`pageToken()`、`locateOption()`；选择题点击改为「停顿→重新取坐标→点击」。
+- `automation/AutoLoop.kt`：`solveQuiz` 增加页面重载检测与重填、初始化解卡、失败时输出底部按钮诊断。
+- `ui/LogText.kt`：新增 `autoPageReloaded` / `autoReapplied`，`autoSubmitFailed` 补充底部按钮与候选数。
+- `app/build.gradle.kts`：versionCode 19 / versionName 1.5.1。
+
+### 验证
+
+- 真机 CDP 实测：同一练习页旧正则 `[]`，新 `submitTarget()` → `{ok:true, text:"提交", tag:"A", cls:"btn", x:300, y:613.5, inView:true}`；补丁后 `__UC__.textTarget` 也能定位 `提 交`。
+- `assembleDebug` + `testDebugUnitTest` 通过；APK 内 `assets/js/player.js` 已确认含 `submitTarget` 与 version 16，`auto.js` 含去空白匹配。
+- 已安装 1.5.1（`updateLatest {version=1.5.1}`）；当前账号必修已全部完成（`pending=0`），无法用真实未做题再跑一次自动提交，需有新练习任务时复验。
+
 ## Android 1.5.0 — 2026-12-24
 
 **主题**：新增「后台保活」引导页与通知权限申请，让锁屏刷课时在各厂商 ROM 上更容易持续。

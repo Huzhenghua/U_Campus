@@ -405,10 +405,72 @@
   function genericTarget(textRe) {
     const re = textRe instanceof RegExp ? textRe : new RegExp(textRe);
     const els = [...document.querySelectorAll('button, a, [role=button], .ant-modal-confirm-btns button, .ant-modal-confirm-btns a, .ant-btn')].filter((e) => isVis(e) && !e.closest('.pc-slier-menu-container'));
-    const el = els.find((e) => re.test(oneLine(e.innerText || e.textContent || '')));
+    // 按钮文案可能带空格（「提 交」「确 定」），去空白后再匹配一次
+    const el = els.find((e) => {
+      const t = oneLine(e.innerText || e.textContent || '');
+      return re.test(t) || re.test(t.replace(/\s+/g, ''));
+    });
     if (!el) return null;
     scrollToEl(el);
     return { ...elInfo(el), text: oneLine(el.innerText), tag: el.tagName };
+  }
+  // 提交按钮识别：PC 播放器底部工具栏（#pc-foot）按钮文本常见「提交 / 提交作业 / 交卷」，
+  // 单词与图文任务的题干里也可能出现「提交」字样，因此只在按钮类元素上按整词匹配，
+  // 并对文本做去空白处理（部分按钮内含图标会插入换行/空格）。
+  const SUBMIT_RE = /^(提交|提交答案|提交作业|提交本页|提交试卷|交卷|交卷并提交|保存并提交|确认提交|Submit|Done)$/i;
+  function paintText(el) {
+    return oneLine(el.innerText || el.textContent || '').replace(/\s+/g, '');
+  }
+  function submitElements() {
+    const sel = 'button, a, [role=button], .ant-btn, .question-common-course-page a.btn, ' +
+      '#pc-foot button, #pc-foot a, #pc-foot div, #pc-foot span, .pc-foot button, .pc-foot a, .pc-foot div, .pc-foot span';
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const text = paintText(el);
+      if (!text || text.length > 12) continue;
+      if (!SUBMIT_RE.test(text)) continue;
+      // 只取最内层元素，避免点在外层包裹 div 上（无点击行为）
+      if ([...el.children].some((c) => SUBMIT_RE.test(paintText(c)))) continue;
+      if (el.closest('.pc-slier-menu-container, .pc-slider-menu, .pc-slider-content')) continue;
+      out.push(el);
+    }
+    return out;
+  }
+  function submitInfo(el) {
+    const r = el.getBoundingClientRect();
+    const disabled = Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true' ||
+      /disabled|is-disabled/i.test(String(el.className || ''));
+    return {
+      text: paintText(el), tag: el.tagName, cls: String(el.className || '').slice(0, 80), disabled,
+      x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height,
+      inView: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth,
+    };
+  }
+  function submitProbe() {
+    const footer = [...document.querySelectorAll('#pc-foot button, #pc-foot a, #pc-foot [class*=btn], .pc-foot button, .pc-foot a, footer button, footer a, .question-common-course-page button, .question-common-course-page a')]
+      .filter(isVis).map((e) => paintText(e)).filter(Boolean).slice(0, 12);
+    const cands = submitElements().map(submitInfo);
+    return {
+      candidates: cands, footerButtons: footer,
+      scrollY: Math.round(window.scrollY || 0),
+      docHeight: Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight || 0),
+    };
+  }
+  /** 定位提交按钮：优先视口内可用按钮，否则滚动到该按钮后再取坐标。 */
+  function submitTarget() {
+    const els = submitElements();
+    if (!els.length) return { ok: false, ...submitProbe() };
+    const enabled = els.filter((e) => !submitInfo(e).disabled);
+    const pool = enabled.length ? enabled : els;
+    let el = pool.find((e) => submitInfo(e).inView) || pool[0];
+    if (!el) return { ok: false, ...submitProbe() };
+    scrollToEl(el);
+    const info = submitInfo(el);
+    return { ok: true, ...info, candidateCount: els.length };
+  }
+  /** 页面标识：用于判断填答案过程中页面是否被整体重载。 */
+  function pageToken() {
+    return String(location.href) + '|' + String((performance && performance.timeOrigin) || 0);
   }
   function optionTarget(choiceId, key) {
     const groups = getChoiceGroups();
@@ -524,6 +586,6 @@
     return { ok: true };
   }
 
-  globalThis.__DSH_UNIPUS__ = { version: 15, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
+  globalThis.__DSH_UNIPUS__ = { version: 16, snapshot, pageResult, getChoiceGroups, getEditables, getWordBank, getDropdownGroups, optionTarget, choiceState, dropdownTriggerTarget, dropdownOptionTarget, dropdownState, fillBlank, sequenceState, sequenceDragTargets, sequenceSortMove, noticeTarget, idlePrompt, genericTarget, submitTarget, submitProbe, pageToken, mediaCmd, pauseAll, mediaList, primaryMediaIndex, leafPath };
   return true;
 })()

@@ -93,12 +93,20 @@ object QuizSolver {
         val value = answers.optString(id, "").trim()
         if (value.isBlank()) { skipped.add(id); continue }
         val letter = value.first().uppercaseChar().toString()
-        val target = PageLib.call(driver, "optionTarget", "[\"$id\",\"$letter\"]")
-          ?: throw IllegalStateException("无法定位选项 $id.$letter")
-        val point = runCatching { JSONObject(target) }.getOrNull()
-        if (point == null || point.isNull("x")) { failed += 1; continue }
-        // 可信触摸点击（≥1.5s + 抖动，失败回退 JS 合成）
-        if (HumanPacing.tap(driver, point.optDouble("x"), point.optDouble("y"), shouldStop)) {
+        val point = locateOption(driver, id, letter)
+        if (point == null) {
+          failed += 1
+          continue
+        }
+        // 先做拟人停顿，再重新取一次坐标：停顿期间题目区可能重排（React 重渲染），
+        // 沿用旧坐标会点到别的元素上（例如误点目录/返回），表现为“页面自己刷新了”。
+        HumanPacing.pause(1500, 1500, shouldStop)
+        if (shouldStop()) return ApplyReport(applied, failed, skipped)
+        val fresh = locateOption(driver, id, letter) ?: point
+        val tapped = driver.tap(fresh.first, fresh.second, shouldStop) ||
+          runCatching { PageLib.run(driver, "__UC__.clickPoint(${fresh.first}, ${fresh.second})") }
+            .getOrNull()?.contains("\"ok\":true") == true
+        if (tapped) {
           applied += 1
         } else {
           failed += 1
@@ -132,18 +140,81 @@ object QuizSolver {
   suspend fun submit(driver: AutomationDriver, shouldStop: () -> Boolean = { false }): Boolean {
     // 提交前审题停顿（1.8–4.4s）+ 随机滚动（对应插件 humanReviewPause）
     HumanPacing.reviewPause(driver, shouldStop)
-    val clicked = HumanPacing.tapText(driver, "/^(提交|提交答案|提交作业|提交本页|Submit|Done)$/i", shouldStop)
-    if (!clicked) return false
-    kotlinx.coroutines.delay(1100L + HumanPacing.rand(0, 900))
-    // 二次确认弹窗（确定/确认/是/OK）
-    val state = runCatching { PageLib.call(driver, "snapshot") }.getOrNull()
-    if (state != null && runCatching { JSONObject(state).optJSONArray("dialogs")?.length() ?: 0 }.getOrDefault(0) > 0) {
-      HumanPacing.tapText(driver, "/^(确定|确认|是|好的|OK|Yes)$/i", shouldStop)
-      kotlinx.coroutines.delay(1400L + HumanPacing.rand(0, 1200))
+    if (trySubmit(driver, shouldStop)) {
+      confirmIfNeeded(driver, shouldStop)
+      kotlinx.coroutines.delay(1000L + HumanPacing.rand(0, 2500))
+      return true
     }
-    // 提交后结果与分数读取的结算等待（随机化）
-    kotlinx.coroutines.delay(1000L + HumanPacing.rand(0, 2500))
-    return true
+    // 提交按钮通常在学习页底部工具栏（#pc-foot），可能不在视口内或被懒渲染，滚到底再找一次
+    runCatching {
+      PageLib.run(
+        driver,
+        "(function(){try{window.scrollTo(0, Math.max(document.body?document.body.scrollHeight:0, document.documentElement.scrollHeight||0));}catch(e){}" +
+          "var f=document.querySelector('#pc-foot,.pc-foot,footer');if(f&&f.scrollIntoView)try{f.scrollIntoView({block:'end'});}catch(e){}})()",
+      )
+    }
+    kotlinx.coroutines.delay(1200L + HumanPacing.rand(0, 800))
+    if (trySubmit(driver, shouldStop)) {
+      confirmIfNeeded(driver, shouldStop)
+      kotlinx.coroutines.delay(1000L + HumanPacing.rand(0, 2500))
+      return true
+    }
+    // 也可能被“我知道了 / 长时间未操作”这类提示弹窗挡住
+    dismissNotice(driver, shouldStop)
+    kotlinx.coroutines.delay(700L + HumanPacing.rand(0, 500))
+    if (trySubmit(driver, shouldStop)) {
+      confirmIfNeeded(driver, shouldStop)
+      kotlinx.coroutines.delay(1000L + HumanPacing.rand(0, 2500))
+      return true
+    }
+    return false
+  }
+
+  /** 定位并点击提交按钮；停顿后重新取坐标，避免页面重排导致点偏。 */
+  private suspend fun trySubmit(driver: AutomationDriver, shouldStop: () -> Boolean): Boolean {
+    val first = submitTarget(driver) ?: return false
+    if (!first.optBoolean("ok")) return false
+    HumanPacing.pause(900, 900, shouldStop)
+    val fresh = submitTarget(driver)?.takeIf { it.optBoolean("ok") } ?: first
+    val x = fresh.optDouble("x")
+    val y = fresh.optDouble("y")
+    return driver.tap(x, y, shouldStop) ||
+      runCatching { PageLib.run(driver, "__UC__.clickPoint($x, $y)") }.getOrNull()?.contains("\"ok\":true") == true
+  }
+
+  private suspend fun submitTarget(driver: AutomationDriver): JSONObject? =
+    runCatching { PageLib.call(driver, "submitTarget") }.getOrNull()
+      ?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+  /** 提交按钮探测结果（footer 按钮文本、候选数量、滚动位置），用于失败时输出诊断。 */
+  suspend fun probe(driver: AutomationDriver): JSONObject? =
+    runCatching { PageLib.call(driver, "submitProbe") }.getOrNull()
+      ?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+  /** 页面标识：填答案前后对比，判断页面是否被整体重载（表现为答案丢失、提交按钮消失）。 */
+  suspend fun pageToken(driver: AutomationDriver): String =
+    runCatching { PageLib.call(driver, "pageToken") }.getOrNull().orEmpty()
+
+  private suspend fun confirmIfNeeded(driver: AutomationDriver, shouldStop: () -> Boolean) {
+    kotlinx.coroutines.delay(1100L + HumanPacing.rand(0, 900))
+    // 二次确认弹窗（确定/确认/继续提交/是/OK）
+    val state = runCatching { PageLib.call(driver, "snapshot") }.getOrNull() ?: return
+    val dialogs = runCatching { JSONObject(state).optJSONArray("dialogs")?.length() ?: 0 }.getOrDefault(0)
+    if (dialogs <= 0) return
+    HumanPacing.tapText(driver, "/^(确定|确认|继续提交|提交|确认提交|是|好的|OK|Yes)$/i", shouldStop)
+    kotlinx.coroutines.delay(1400L + HumanPacing.rand(0, 1200))
+  }
+
+  /** 取出某选择题某个选项的中心坐标（页面可能已重排，需在点击前重新取）。 */
+  private suspend fun locateOption(
+    driver: AutomationDriver,
+    id: String,
+    letter: String,
+  ): Pair<Double, Double>? {
+    val raw = runCatching { PageLib.call(driver, "optionTarget", "[\"$id\",\"$letter\"]") }.getOrNull() ?: return null
+    val point = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    if (point.isNull("x")) return null
+    return point.optDouble("x") to point.optDouble("y")
   }
 
   /** 关闭“我知道了/继续”这类提示弹窗。 */
