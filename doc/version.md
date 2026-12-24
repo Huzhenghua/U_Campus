@@ -36,6 +36,12 @@
 - 平台 `studyRecord`：该小节 `duration` 746 → 867 → 1044 秒（总时长 5 分 37 秒，含锁屏 95 秒）；锁屏期间 867 → 1044（+177）仍在累计。
 - 点「停止」→ `hoursStopping` / `hoursStopped {elapsed=5分37秒}`。
 
+### 发布
+
+- 提交：`8c663e4`（fix(android): 1.5.2 刷课时强制整页加载以正确累计学习时长，单节封顶后自动换节），已推送 `main`。
+- Tag：`android-v1.5.2`（已推送）。
+- Release：[Android 客户端 1.5.2](https://github.com/Huzhenghua/U_Campus/releases/tag/android-v1.5.2)，附件 `UcampusCompanion-1.5.2.apk`（15,230,862 字节）。
+
 ## Android 1.5.1 — 2026-12-24
 
 **主题**：修复练习（Exercise）类任务「找不到提交按钮」——平台按钮文案是「提 交」（带空格），旧的整词精确匹配失败。
